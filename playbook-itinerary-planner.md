@@ -6,7 +6,7 @@ business logic is one YAML file."
 
 Source:
 [`playbooks/itinerary-planner.yaml`](https://github.com/noetl/travel/blob/main/playbooks/itinerary-planner.yaml)
-(~1500 lines).
+(~1450 lines).
 
 ## What it does
 
@@ -19,7 +19,7 @@ Given a user message in a chat thread, the playbook:
    Amadeus, etc.).
 3. Calls the tools through their MCP playbooks.
 4. Normalizes responses into the slot state and persists the
-   update.
+   update through batched Firestore MCP calls.
 5. Renders the result as one or more widget envelopes back to
    the SPA.
 6. Persists associated calendar events when the user commits to
@@ -30,32 +30,28 @@ load.
 
 ## Workflow steps (in order)
 
-The playbook has 16+ steps. The full list with what each tool
-does:
+The playbook has 14 declared steps. A normal provider-backed
+turn executes 11 steps because only one provider branch runs.
+A render-only turn executes 8-9 steps. The full list:
 
 | Step | Tool | Notes |
 |---|---|---|
 | `normalize_input` | `python` | Validates and normalizes the incoming user-message payload. |
-| `append_input_event` | `agent` → `mcp/firestore.append_event` | Persists the user message as an event in the chat thread. |
 | `load_slot_state` | `agent` → `mcp/firestore.get_doc` | Reads `chat_threads/<id>/slot_state/current` projection. |
 | `extract_turn` | `python` | LLM JSON-mode extraction. Decides slot updates, tool requests, and what to render. |
-| `persist_slot_state` | `agent` → `mcp/firestore.set_doc` | Writes the merged slot state back. |
-| `append_slot_update_event` | `agent` → `mcp/firestore.append_event` | Audit trail of slot deltas. |
-| `append_tool_call_event` | `agent` → `mcp/firestore.append_event` | Records the tool call about to be made. |
+| `persist_turn_docs_atomically` | `agent` → `mcp/firestore.batch_set_docs` | Writes the projected slot state for the turn. |
+| `append_turn_events_atomically` | `agent` → `mcp/firestore.batch_append_events` | Persists the user message, slot update, and optional tool-call event in sequence. |
 | `call_google_places` / `call_duffel_offers` / `call_amadeus_hotels` / `call_duffel_create_order` | `agent` → `mcp/<provider>` | Exactly one fires per turn, based on `extract_turn`'s decision. |
 | `normalize_tool_response` | `python` | Coerces provider-specific responses into the shared internal shape. |
-| `persist_tool_slot_state` | `agent` → `mcp/firestore.set_doc` | Updates slot state with tool result snapshots. |
-| `persist_api_call` | `agent` → `mcp/firestore.append_event` | Records the API call for audit and replay. |
-| `append_tool_response_event` | `agent` → `mcp/firestore.append_event` | Records the structured tool response. |
 | `render_widget_chat` | `python` | Builds the widget envelope(s) to send to the SPA. |
-| `append_widget_event` | `agent` → `mcp/firestore.append_event` | Persists each widget envelope so the SPA can resume from history. |
-| `persist_calendar_event_*` | `agent` → `mcp/firestore.set_doc` | When a booking is committed, fan out one calendar entry per booking item. |
+| `persist_render_docs_atomically` | `agent` → `mcp/firestore.batch_set_docs` | Persists tool replay docs, the final slot projection, and calendar-event docs when present. |
+| `append_render_events_atomically` | `agent` → `mcp/firestore.batch_append_events` | Persists the tool response, widget envelope(s), and chat event in sequence. |
 | `final_result` | `python` | Composes the final result the SPA gets in the GraphQL `executePlaybook` response. |
 
-The shape "one step = one tool call = one event" is the contract
-the [Ephemeral Blueprints architecture](https://github.com/noetl/docs/blob/main/docs/architecture/ephemeral_blueprints.md)
-describes. Every step is independently replayable from the event
-log.
+The event stream remains replayable from Firestore. Batching only
+collapses multiple adjacent Firestore writes into one MCP invocation;
+the stored event types, widget envelopes, API call docs, calendar docs,
+and slot-state projection stay in the same shapes clients already read.
 
 ## Workload contract
 
@@ -116,8 +112,9 @@ playbook plus a new `call_<provider>` step here.
 
 The playbook builds slot state by replaying the events in the
 thread. The `load_slot_state` step reads the projection;
-`persist_slot_state` writes it. The projection is rebuildable
-from the event log; it is a cache, not the source of truth.
+`persist_turn_docs_atomically` and `persist_render_docs_atomically`
+write it. The projection is rebuildable from the event log; it is a
+cache, not the source of truth.
 
 ### Render decision in the playbook
 
@@ -128,10 +125,32 @@ the playbook does.
 
 ## Performance notes
 
-A single run takes seconds, not milliseconds, because each step
-is a NATS round-trip + Postgres event writes through the worker
-pool. The platform overhead per step is ~100–600ms depending on
-nested-playbook depth.
+The May 2026 consolidation reduced the declared workflow from
+24 steps to 14 steps and the common provider-backed turn from about
+18 executed steps to 11. It did this by adding Firestore MCP batch
+methods in `noetl/ops` and using them for adjacent projection, replay,
+widget, and chat writes.
+
+Live validation on the demo GKE cluster used a temporary catalog path
+(`muno/playbooks/itinerary-planner-consolidated`) before updating the
+existing `muno/playbooks/itinerary-planner` registration. A three-turn
+thread completed as:
+
+| Turn | Widget | Executed steps | Duration |
+|---|---:|---:|---:|
+| Destination + party + dates | `place_list` | 11 | 12.494s |
+| Flight options | `flight_list` | 11 | 15.213s |
+| Schedule view | `calendar_view` | 8 | 8.846s |
+
+The Firestore event sequence for that thread preserved the expected
+order: `user_message`, `agent_slot_update`, optional
+`agent_tool_call`, optional `agent_tool_response`,
+`agent_widget_emit`, and `agent_chat`.
+
+A single run still takes seconds, not milliseconds, because each step
+is a NATS round-trip plus Postgres event writes through the worker pool.
+The platform overhead per step varies with nested-playbook depth and
+cluster load.
 
 Under cluster contention (multiple concurrent threads on a
 small worker pool), the duration can grow significantly. The
@@ -141,11 +160,9 @@ mitigations available:
   (already at 3 in the demo cluster).
 - Tune KEDA's `lagThreshold` and `cooldownPeriod` to react to
   bursts faster (the chart-templated `ScaledObject`).
-- At the playbook level, collapse trivial `tool: agent` steps
-  (e.g. multiple `append_*_event` calls) into a single MCP call
-  that batches the writes. The pattern is the same one
-  [`auth0_login_optimized.yaml`](https://github.com/noetl/e2e/blob/main/fixtures/playbooks/api_integration/auth0/auth0_login_optimized.yaml)
-  uses for the auth flow.
+- At the playbook level, keep adjacent Firestore projection and event
+  writes grouped through `mcp/firestore.batch_set_docs` and
+  `mcp/firestore.batch_append_events`.
 
 The platform-side fix (batching event writes in the worker,
 inlining trivial nested children) is tracked separately.
