@@ -1,0 +1,25 @@
+**Travel SPA**
+
+- [Home](Home)
+
+**Architecture**
+
+- [Architecture](architecture)
+- [Widget contract](widget-contract)
+- [Playbook: itinerary-planner](playbook-itinerary-planner)
+
+**Integration**
+
+- [Gateway integration](gateway-integration)
+- [Auth and session](auth-and-session)
+
+**Operations**
+
+- [Deployment](deployment)
+- [Adapting for your domain](adapting-for-your-domain)
+
+**See also**
+
+- [noetl wiki](https://github.com/noetl/noetl/wiki) (app)
+- [ops wiki](https://github.com/noetl/ops/wiki) (deploy)
+- [Ephemeral Blueprints](https://github.com/noetl/docs/blob/main/docs/architecture/ephemeral_blueprints.md)
