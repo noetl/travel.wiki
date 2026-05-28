@@ -180,11 +180,68 @@ The
 [NoETL DSL Refactoring Spec](https://github.com/noetl/docs/blob/main/docs/features/noetl_dsl_refactoring_spec.md)
 defines `input`, `output`, `set`, `next`, and arc semantics.
 
+## calendar.event.touched signal
+
+After a successful `persist_render_docs_atomically` step that writes
+one or more calendar-event documents to Firestore, the playbook
+appends a `calendar.event.touched` event to the thread for each
+calendar document written.  These events ride in the same
+`append_render_events_atomically` batch call that persists the widget
+envelope and the chat event, so they are never emitted for a failed
+Firestore write.
+
+### Payload shape
+
+```python
+{
+    "thread_path": thread_path,
+    "event": {
+        "type": "calendar.event.touched",
+        "payload": {
+            "trip_id": trip_id,
+            "user_uid": user_uid,          # null for anonymous threads
+            "thread_path": thread_path,
+            "event_id": cal_evt["event_id"],
+            "op": "added",                 # currently always "added"
+        },
+        "actor": {
+            "kind": "agent",
+            "name": "muno-itinerary-planner",
+        },
+    },
+}
+```
+
+One event is appended per calendar document in the batch.  For a
+turn that produces three calendar entries (e.g. flight departure,
+flight arrival, hotel check-in), three `calendar.event.touched`
+events appear in the thread's Firestore event log.
+
+### How the SPA uses this signal
+
+The event is stored in the NoETL event log (Postgres) and published
+on the NATS `noetl.events.*` subject.  The gateway's
+`playbook_state.rs` listener currently forwards only
+`step.exit` / `playbook.completed` / `playbook.failed` events to SSE
+clients.  The SPA therefore detects new calendar events via the
+`playbook.completed` SSE frame that fires when the itinerary-planner
+finishes — see `src/api/calendarSubscription.ts` and
+[Gateway integration](gateway-integration).
+
+Round 3 of the Firestore-removal work (tracked in
+[`noetl/ai-meta#23`](https://github.com/noetl/ai-meta/issues/23))
+will evaluate adding a dedicated `calendar.event.touched` SSE frame
+to the gateway so the SPA can filter by `trip_id` rather than
+re-reading on every `playbook.completed`.
+
 ## Related
 
 - [Architecture](architecture) — where this playbook fits.
 - [Widget contract](widget-contract) — what the playbook
   emits.
+- [Playbook: calendar/list](playbook-calendar-list) — the read
+  playbook that the SPA calls after receiving a
+  `calendar.event.touched` signal.
 - [Adapting for your domain](adapting-for-your-domain) — how to
   replace this with your own orchestrator.
 - In-repo: [`docs/architecture/agent-design.md`](https://github.com/noetl/travel/blob/main/docs/architecture/agent-design.md)

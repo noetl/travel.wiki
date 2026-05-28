@@ -7,6 +7,7 @@
 - [Architecture](architecture)
 - [Widget contract](widget-contract)
 - [Playbook: itinerary-planner](playbook-itinerary-planner)
+- [Playbook: calendar/list](playbook-calendar-list)
 
 **Integration**
 

@@ -124,13 +124,64 @@ Frames the gateway emits on `/events`:
 Each frame is filtered client-side by listening on the
 matching `addEventListener` name.
 
-## Subscribing to Firestore through the gateway
+## Calendar live updates: playbook transport (Round 2+)
+
+As of Round 2 of the Firestore-removal work
+([`noetl/ai-meta#23`](https://github.com/noetl/ai-meta/issues/23)),
+the calendar widget reads and refreshes via `executePlaybook` against
+the `travel/playbooks/catalog/calendar/list` read playbook rather than
+through the old `/api/subscriptions/firestore` gateway-Firestore path.
+
+`src/api/calendarSubscription.ts` implements the new transport:
+
+```typescript
+subscribeToCalendarEvents(trip_id, events_path, onItems, options?)
+```
+
+The module:
+
+1. On mount, calls `executePlaybook(
+     "travel/playbooks/catalog/calendar/list",
+     { trip_id, thread_path, user_uid })`. Waits for the
+   `playbook/result` frame and feeds `display_events` to `onItems`.
+2. Adds a `playbook/state` SSE listener.  Whenever a frame with
+   `event_type === "playbook.completed"` arrives, re-runs the read
+   playbook and re-emits the updated list.
+3. Returns an unsubscribe function that removes the SSE listener and
+   aborts any in-flight `executePlaybook` call.
+
+The `playbook.completed` signal works because the itinerary-planner
+(which writes calendar events) always emits it when a turn finishes.
+The gateway's `playbook_state.rs` listener forwards `playbook.completed`
+to the SSE channel, so the SPA sees it within milliseconds of the
+worker posting its callback.
+
+This transport satisfies the
+[Ephemeral Blueprints gatekeeper rule](https://github.com/noetl/docs/blob/main/docs/architecture/ephemeral_blueprints.md):
+the gateway stays stateless, data access happens inside a playbook
+under that playbook's policy block, and the SPA holds no database
+credential.
+
+### Phase-out schedule for /api/subscriptions/firestore
+
+The old Firestore subscription transport
+(`gatewaySubscriptions.ts` + `/api/subscriptions/firestore`) is kept
+in-tree with no active consumers after Round 2 to provide a rollback
+path.  Round 3 will delete `gatewaySubscriptions.ts` from the SPA and
+the `/api/subscriptions/firestore` route + Python sidecar from the
+gateway simultaneously.
+
+## Subscribing to Firestore through the gateway (legacy transport)
+
+> **Deprecated.** `CalendarView.tsx` no longer calls this transport.
+> `gatewaySubscriptions.ts` will be removed in Round 3 of
+> [`noetl/ai-meta#23`](https://github.com/noetl/ai-meta/issues/23).
 
 `gatewaySubscriptions.ts` exposes:
 
 ```typescript
 subscribeToCollection(path, onItems, options)
-subscribeToCalendarEvents(path, onItems)
+subscribeToCalendarEvents(path, onItems)  // no longer called
 ```
 
 Each call:
