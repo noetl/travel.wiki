@@ -155,13 +155,21 @@ Three modules:
 - `noetlClient.ts` — `executePlaybook` over GraphQL, SSE
   connection + `playbook/result` and `playbook/state` frame
   handling, callback fallback.
-- `gatewaySubscriptions.ts` — Firestore live updates routed
-  through the gateway (`POST /api/subscriptions/firestore`),
-  consumed over the same SSE channel as `subscription/event`.
+- `calendarSubscription.ts` — live calendar refresh.  On mount
+  the SPA calls the `travel/playbooks/catalog/calendar/list`
+  read playbook through `executePlaybook`; on each forwarded
+  `calendar.event.touched` SSE frame from the orchestrator it
+  re-runs the read.  Falls back to `playbook.completed` when
+  a turn finishes without a calendar write (clears loading
+  state).
 
 The SPA never holds a database connection or a Firebase SDK
-handle. All reads and writes flow through the gateway, which
-routes them through playbooks or its own subscription proxy.
+handle.  All reads and writes flow through the gateway, which
+routes them through playbooks — there is no gateway-side
+subscription proxy anymore (the historical
+`gatewaySubscriptions.ts` + `POST /api/subscriptions/firestore`
+path was removed in [noetl/ai-meta#23](https://github.com/noetl/ai-meta/issues/23)
+Round 03).
 
 See [Gateway integration](gateway-integration) for the wire
 protocol.

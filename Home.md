@@ -37,7 +37,7 @@ A NoETL SPA assembles four layers:
 | SPA shell | `src/components/shell/` | The conversational surface (chat thread, input bar, side pane). Domain-neutral. |
 | Widgets | `src/components/widgets/` + `playbooks/widget-contract/*.schema.json` | The visual vocabulary the SPA can render. Each widget is a JSON schema + a React component. |
 | Playbooks | `playbooks/itinerary-planner.yaml`, `playbooks/agent/`, `playbooks/widget-contract/` | The control flow. Decides what to do with user input, calls third-party APIs through MCP servers, emits widgets. |
-| Gateway integration | `src/api/noetlClient.ts`, `gatewaySession.ts`, `gatewaySubscriptions.ts` | The narrow contract between the SPA and the NoETL gateway: GraphQL execute, SSE callbacks, subscriptions. |
+| Gateway integration | `src/api/noetlClient.ts`, `gatewaySession.ts`, `calendarSubscription.ts` | The narrow contract between the SPA and the NoETL gateway: GraphQL execute, SSE callbacks, playbook-mediated live calendar refresh. |
 
 The SPA holds **zero domain logic**. Every business decision
 (which provider to call for hotels, how to format a price, what
