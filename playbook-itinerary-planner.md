@@ -221,18 +221,18 @@ events appear in the thread's Firestore event log.
 
 The event is stored in the NoETL event log (Postgres) and published
 on the NATS `noetl.events.*` subject.  The gateway's
-`playbook_state.rs` listener currently forwards only
-`step.exit` / `playbook.completed` / `playbook.failed` events to SSE
-clients.  The SPA therefore detects new calendar events via the
-`playbook.completed` SSE frame that fires when the itinerary-planner
-finishes — see `src/api/calendarSubscription.ts` and
-[Gateway integration](gateway-integration).
+`playbook_state.rs` `FORWARDED_EVENT_TYPES` allowlist now includes
+`calendar.event.touched` (added in Round 03 of
+[`noetl/ai-meta#23`](https://github.com/noetl/ai-meta/issues/23),
+gateway v2.12.0, closing noetl/ai-meta#25).  The gateway NATS bridge
+forwards the event as a `playbook/state` SSE frame to the originating
+client.
 
-Round 3 of the Firestore-removal work (tracked in
-[`noetl/ai-meta#23`](https://github.com/noetl/ai-meta/issues/23))
-will evaluate adding a dedicated `calendar.event.touched` SSE frame
-to the gateway so the SPA can filter by `trip_id` rather than
-re-reading on every `playbook.completed`.
+`src/api/calendarSubscription.ts` listens for `calendar.event.touched`
+as the primary signal for refreshing the `CalendarView` widget.
+`playbook.completed` is kept as a fallback for turns that finish without
+writing calendar events.  See [Gateway integration](gateway-integration)
+for the full transport description.
 
 ## Related
 

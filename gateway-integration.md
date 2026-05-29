@@ -10,8 +10,8 @@ Source-of-truth files:
   — session lifecycle.
 - [`src/api/noetlClient.ts`](https://github.com/noetl/travel/blob/main/src/api/noetlClient.ts)
   — playbook execution + SSE callbacks.
-- [`src/api/gatewaySubscriptions.ts`](https://github.com/noetl/travel/blob/main/src/api/gatewaySubscriptions.ts)
-  — Firestore live updates routed through the gateway.
+- [`src/api/calendarSubscription.ts`](https://github.com/noetl/travel/blob/main/src/api/calendarSubscription.ts)
+  — calendar live updates via playbook transport and `calendar.event.touched` SSE signal.
 
 ## The wire protocol
 
@@ -24,16 +24,11 @@ Browser ───────►  GET  /events?session_token=…  ──►  SSE
                                                          - ping (heartbeat)
                                                          - playbook/result
                                                          - playbook/state
-                                                         - subscription/event
+                                                           (incl. calendar.event.touched)
 Browser ───────►  POST /graphql                 ──►  executePlaybook mutation
                                                        Response: { requestId, executionId }
 Browser ◄───────  playbook/result frame         ◄──  on completion
                   (or playbook/state frames)         (or lifecycle frames)
-Browser ───────►  POST /api/subscriptions/firestore  ──►  gateway opens server-side
-                                                          Firestore listener;
-                                                          forwards changes as
-                                                          subscription/event frames
-Browser ───────►  DELETE /api/subscriptions/{id}     ──►  cancels the subscription
 ```
 
 Every request from the browser carries the session token.
@@ -118,21 +113,19 @@ Frames the gateway emits on `/events`:
 | `message` (init) | `{ result: { clientId } }` | On connection, once. |
 | `ping` | `{ heartbeat: true }` | Periodic keep-alive. |
 | `playbook/result` | `{ requestId, executionId, status, data, error? }` | A playbook execution completed and the gateway has its final result (delivered via `/api/internal/callback`). |
-| `playbook/state` | `{ execution_id, event_type: "step.exit \| playbook.completed \| playbook.failed", step_name, status, at }` | A NoETL playbook lifecycle event was observed on the NATS subject `playbooks.executions.*`. |
-| `subscription/event` | `{ subscription_id, doc_id, data, op: "added \| modified \| removed" }` | A Firestore document under a subscribed path was added, modified, or removed. |
+| `playbook/state` | `{ execution_id, event_type: "step.exit \| playbook.completed \| playbook.failed \| calendar.event.touched", step_name, status, at }` | A NoETL execution lifecycle event matching the gateway's `FORWARDED_EVENT_TYPES` allowlist was observed on NATS. |
 
 Each frame is filtered client-side by listening on the
 matching `addEventListener` name.
 
-## Calendar live updates: playbook transport (Round 2+)
+## Calendar live updates: playbook transport (Round 3, final)
 
-As of Round 2 of the Firestore-removal work
-([`noetl/ai-meta#23`](https://github.com/noetl/ai-meta/issues/23)),
-the calendar widget reads and refreshes via `executePlaybook` against
-the `travel/playbooks/catalog/calendar/list` read playbook rather than
-through the old `/api/subscriptions/firestore` gateway-Firestore path.
+The calendar widget reads and refreshes via `executePlaybook` against
+the `travel/playbooks/catalog/calendar/list` read playbook. This is the
+final shape as of Round 3 of the Firestore-removal work
+([`noetl/ai-meta#23`](https://github.com/noetl/ai-meta/issues/23)).
 
-`src/api/calendarSubscription.ts` implements the new transport:
+`src/api/calendarSubscription.ts` implements the transport:
 
 ```typescript
 subscribeToCalendarEvents(trip_id, events_path, onItems, options?)
@@ -144,66 +137,25 @@ The module:
      "travel/playbooks/catalog/calendar/list",
      { trip_id, thread_path, user_uid })`. Waits for the
    `playbook/result` frame and feeds `display_events` to `onItems`.
-2. Adds a `playbook/state` SSE listener.  Whenever a frame with
-   `event_type === "playbook.completed"` arrives, re-runs the read
-   playbook and re-emits the updated list.
+2. Adds a `playbook/state` SSE listener. Triggers a re-read when:
+   - `event_type === "calendar.event.touched"` — the specific signal
+     the itinerary-planner emits after writing a calendar event,
+     forwarded by the gateway as of v2.12.0 / noetl/ai-meta#25.
+   - `event_type === "playbook.completed"` — fallback for turns that
+     finish without writing calendar events (e.g. clears loading state).
 3. Returns an unsubscribe function that removes the SSE listener and
    aborts any in-flight `executePlaybook` call.
 
-The `playbook.completed` signal works because the itinerary-planner
-(which writes calendar events) always emits it when a turn finishes.
-The gateway's `playbook_state.rs` listener forwards `playbook.completed`
-to the SSE channel, so the SPA sees it within milliseconds of the
-worker posting its callback.
+`events_path` is now optional in `CalendarViewPayload` and is no longer
+emitted by the orchestrator. `calendarSubscription.ts` handles absent
+`events_path` gracefully (falls back to deriving `user_uid` / `thread_path`
+from context, or emits a console.warn if neither is available).
 
 This transport satisfies the
 [Ephemeral Blueprints gatekeeper rule](https://github.com/noetl/docs/blob/main/docs/architecture/ephemeral_blueprints.md):
 the gateway stays stateless, data access happens inside a playbook
 under that playbook's policy block, and the SPA holds no database
 credential.
-
-### Phase-out schedule for /api/subscriptions/firestore
-
-The old Firestore subscription transport
-(`gatewaySubscriptions.ts` + `/api/subscriptions/firestore`) is kept
-in-tree with no active consumers after Round 2 to provide a rollback
-path.  Round 3 will delete `gatewaySubscriptions.ts` from the SPA and
-the `/api/subscriptions/firestore` route + Python sidecar from the
-gateway simultaneously.
-
-## Subscribing to Firestore through the gateway (legacy transport)
-
-> **Deprecated.** `CalendarView.tsx` no longer calls this transport.
-> `gatewaySubscriptions.ts` will be removed in Round 3 of
-> [`noetl/ai-meta#23`](https://github.com/noetl/ai-meta/issues/23).
-
-`gatewaySubscriptions.ts` exposes:
-
-```typescript
-subscribeToCollection(path, onItems, options)
-subscribeToCalendarEvents(path, onItems)  // no longer called
-```
-
-Each call:
-
-1. POSTs to `/api/subscriptions/firestore` with the requested
-   path and the session token.
-2. Receives a `subscription_id`.
-3. Listens for `subscription/event` frames whose
-   `subscription_id` matches.
-4. Coalesces ops (`added` / `modified` / `removed`) into the
-   `DocumentData[]` shape the caller expects.
-5. Returns an unsubscribe function that
-   `DELETE`s the subscription on the gateway and removes the
-   client-side listener.
-
-The Firestore listener itself runs server-side, in the
-gateway's Python sidecar. The SPA only sees SSE frames.
-
-Authorization: the gateway validates that the requested path
-is under the authenticated user's tenant (typically
-`chat_threads/<thread_id>/...` where `thread_id` is owned by
-the user). Out-of-scope paths return 403.
 
 ## SPA never directly does these
 
@@ -230,9 +182,12 @@ SSE servers:
 
 - [`src/api/gatewaySession.test.ts`](https://github.com/noetl/travel/blob/main/src/api/gatewaySession.test.ts)
 - [`src/api/noetlClient.test.ts`](https://github.com/noetl/travel/blob/main/src/api/noetlClient.test.ts)
-- [`src/api/gatewaySubscriptions.test.ts`](https://github.com/noetl/travel/blob/main/src/api/gatewaySubscriptions.test.ts)
 
 Run with `npm test`.
+
+Note: `src/api/gatewaySubscriptions.test.ts` was removed in Round 3
+([noetl/ai-meta#23](https://github.com/noetl/ai-meta/issues/23)) along
+with `gatewaySubscriptions.ts` itself.
 
 ## Related
 

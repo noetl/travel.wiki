@@ -62,7 +62,6 @@ The playbook's final step (`render_calendar_widget`) emits:
     "schema_version": 1,
     "payload": {
       "trip_id": "<trip_id>",
-      "events_path": "<collection_path>",
       "display_events": [ /* same as above */ ],
       "editable": true,
       "empty_state_text": "No events yet. Confirm a flight or hotel to populate the schedule."
