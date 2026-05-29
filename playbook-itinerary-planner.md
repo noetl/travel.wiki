@@ -237,6 +237,10 @@ for the full transport description.
 ## Related
 
 - [Architecture](architecture) — where this playbook fits.
+- [Business data via playbooks](business-data-via-playbooks) — the
+  pattern view: every read/write through a playbook step, never
+  through the SPA or gateway.  Documents how this orchestrator's
+  firestore_mcp dispatches make the pattern concrete.
 - [Widget contract](widget-contract) — what the playbook
   emits.
 - [Playbook: calendar/list](playbook-calendar-list) — the read

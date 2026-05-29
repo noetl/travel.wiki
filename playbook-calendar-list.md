@@ -117,6 +117,10 @@ always resolve to the same Firestore path.
 - [Playbook: itinerary-planner](playbook-itinerary-planner) — the
   orchestrator that writes calendar events and emits
   `calendar.event.touched` after each write.
+- [Business data via playbooks](business-data-via-playbooks) — the
+  pattern view: this read playbook is the SPA's only path to
+  calendar data; documents the full read + write + live-update
+  loop end-to-end.
 - [Widget contract](widget-contract) — the `calendar_view` schema this
   playbook's output must conform to.
 - [Gateway integration](gateway-integration) — how `executePlaybook`

@@ -6,6 +6,7 @@
 
 - [Architecture](architecture)
 - [Widget contract](widget-contract)
+- [Business data via playbooks](business-data-via-playbooks)
 - [Playbook: itinerary-planner](playbook-itinerary-planner)
 - [Playbook: calendar/list](playbook-calendar-list)
 

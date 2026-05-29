@@ -53,8 +53,9 @@ the widget contract.
 |---|---|
 | [Architecture](architecture) | How the four layers fit together. What the SPA owns, what the gateway owns, what the playbooks own. |
 | [Widget contract](widget-contract) | The schema-driven contract between playbook outputs and SPA UI. How to add a widget. |
+| [Business data via playbooks](business-data-via-playbooks) | Pattern view: how every read and write of business data flows through a playbook step, never through the SPA or the gateway. Read + write + live-update paths end-to-end. |
 | [Playbook: itinerary-planner](playbook-itinerary-planner) | Walkthrough of the orchestrator playbook. What each step does and why. |
-| [Playbook: calendar/list](playbook-calendar-list) | Read playbook for the calendar widget. Called by the SPA on mount and on `playbook.completed` signals. |
+| [Playbook: calendar/list](playbook-calendar-list) | Read playbook for the calendar widget. Called by the SPA on mount and on `calendar.event.touched` signals. |
 
 ### Integration surfaces
 
