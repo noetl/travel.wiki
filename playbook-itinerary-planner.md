@@ -42,7 +42,7 @@ executes 8-9. The full list:
 | `extract_turn` | `python` | LLM JSON-mode extraction. Decides slot updates, tool requests, and what to render. |
 | `persist_turn_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Writes the projected slot state for the turn. |
 | `append_turn_events_atomically` | `playbook` → `mcp/firestore.batch_append_events` | Persists the user message, slot update, and optional tool-call event in sequence. |
-| `call_google_places` / `call_duffel_offers` / `call_duffel_create_order` / `call_hotelbeds_hotels` | `playbook` → `mcp/<provider>` | Exactly one fires per turn (or `skip_tool_dispatch` for a no-tool turn), based on `extract_turn`'s decision. Hotels come from **HotelBeds (APITUDE)** via `mcp/hotelbeds.search_hotels`, which replaced the removed Amadeus hotel search (Amadeus dropped developer-API support). |
+| `call_google_places` / `call_duffel_offers` / `call_duffel_create_order` / `call_hotelbeds_hotels` / `call_hotelbeds_activities` / `call_hotelbeds_transfers` | `playbook` → `mcp/<provider>` | Exactly one fires per turn (or `skip_tool_dispatch` for a no-tool turn), based on `extract_turn`'s decision. Hotels, activities, and transfers all come from **HotelBeds (APITUDE)** — three independent products, each its own MCP playbook — which replaced the removed Amadeus hotel search (Amadeus dropped developer-API support). |
 | `normalize_tool_response` | `python` | Coerces provider-specific responses into the shared internal shape. |
 | `render_widget_chat` | `python` | Builds the widget envelope(s) to send to the SPA. |
 | `persist_render_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Persists tool replay docs, the final slot projection, and calendar-event docs when present. |
@@ -113,33 +113,44 @@ catalog under
 in `noetl/ops`. Adding a new provider is adding one MCP
 playbook plus a new `call_<provider>` step here.
 
-Current providers:
+Current providers — full routing + auth matrix (all five wired into
+`extract_turn` and dispatched through their own `call_<provider>`
+step):
 
-| Domain | Provider | MCP playbook | Tool | Wired into planner? |
-| :-- | :-- | :-- | :-- | :-- |
-| Places / enrichment | Google Places (New) | `automation/agents/mcp/google-places` | `search_text` | yes |
-| Flights | Duffel (test) | `automation/agents/mcp/duffel` | `search_offers`, `create_order` | yes |
-| Hotels | **HotelBeds (APITUDE) — Hotel Booking** | `automation/agents/mcp/hotelbeds` | `search_hotels` | yes |
-| Activities | **HotelBeds (APITUDE) — Activities** | `automation/agents/mcp/hotelbeds-activities` | `search_activities` | standalone (follow-up) |
-| Transfers | **HotelBeds (APITUDE) — Transfers** | `automation/agents/mcp/hotelbeds-transfers` | `search_transfers` | standalone (follow-up) |
-| State / events | Firestore | `automation/agents/mcp/firestore` | `get_doc`, `batch_*` | yes |
+| Domain | Provider | Routing intent (`extract_turn.first_tool`) | MCP playbook · tool | Auth scheme | Secret store · credential | Live on prod? |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| Places / enrichment | Google Places (New) | "trip to …", destination anchor → `mcp/google-places.search_text` | `automation/agents/mcp/google-places` · `search_text` | OAuth bearer minted from the GKE metadata server (Workload Identity / OIDC); no API key for searchText | metadata-server token (no GSM secret; WI binding of the worker KSA) | **LIVE** |
+| Flights | Duffel (test) | flight / "fly to …" → `mcp/duffel.search_offers`, book → `create_order` | `automation/agents/mcp/duffel` · `search_offers`, `create_order` | Bearer token | `noetl.credential` · `duffel_token` (AES-encrypted by `NOETL_SECRET_KEY`) | **pending Duffel token refresh** |
+| Hotels | HotelBeds (APITUDE) — Hotel Booking | "hotels in …" → `mcp/hotelbeds.search_hotels` | `automation/agents/mcp/hotelbeds` · `search_hotels` | `Api-key` + `X-Signature = SHA256(apiKey+secret+unix_seconds)`, `Accept-Encoding: gzip` | GSM `hotelbeds-hotels-test` via worker WI | **LIVE** |
+| Activities | HotelBeds (APITUDE) — Activities | "things to do in …" → `mcp/hotelbeds-activities.search_activities` | `automation/agents/mcp/hotelbeds-activities` · `search_activities` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-activities-test` via worker WI | **LIVE** |
+| Transfers | HotelBeds (APITUDE) — Transfers | "airport transfer from … to …" → `mcp/hotelbeds-transfers.search_transfers` | `automation/agents/mcp/hotelbeds-transfers` · `search_transfers` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-transfers-test` via worker WI | **LIVE** |
+| State / events | Firestore | (always, not intent-gated) | `automation/agents/mcp/firestore` · `get_doc`, `batch_*` | Workload Identity | metadata-server token | **LIVE** |
 
 HotelBeds replaced the removed Amadeus hotel search. There are
 **three independent HotelBeds APITUDE products**, each its own
-playbook with its own apikey/secret, GSM secret, keychain credential,
-base path, and rate limit — but a shared auth scheme: `Api-key` +
-per-request `X-Signature = SHA256(apiKey + secret + unix_seconds)`,
-plus `Accept-Encoding: gzip`. Each reads its `apikey`/`secret` from
-its GSM secret (`hotelbeds-hotels-test` / `hotelbeds-activities-test`
+playbook with its own apikey/secret, GSM secret, base path, and
+rate limit — but a shared auth scheme: `Api-key` + per-request
+`X-Signature = SHA256(apiKey + secret + unix_seconds)`, plus
+`Accept-Encoding: gzip`. Each reads its `apikey`/`secret` from its
+GSM secret (`hotelbeds-hotels-test` / `hotelbeds-activities-test`
 / `hotelbeds-transfers-test`) via the worker pod's Workload Identity
-(the same library-free pattern as the google-places MCP). No secret
-values live in the playbooks.
+(the same library-free pattern as the google-places MCP, which mints
+its searchText bearer from the metadata server rather than importing
+`google.auth`). No secret values live in the playbooks.
 
-Only **hotels** is wired into the planner's routing today (the
-`call_hotelbeds_hotels` step). Activities and transfers are
-registered in the catalog and callable as MCP servers directly;
-wiring their intents into `extract_turn` (new producer branches +
-`activity_list` / `transfer_list` widgets) is a follow-up.
+All three HotelBeds products plus Google Places are wired into the
+planner's routing and **verified live on prod** (planner v48,
+2026-06-25): "hotels in Paris" → `call_hotelbeds_hotels`, "things to
+do in Paris" → `call_hotelbeds_activities`, "airport transfer from
+CDG to Paris" → `call_hotelbeds_transfers`, "trip to Paris" →
+`call_google_places` — each routes exclusively (every other dispatch
+arc skips) and returns real data. **Flights (Duffel)** is wired but
+returns a credential error until the test `duffel_token` is
+refreshed — the only remaining pending provider.
+
+Transfers take the destination's GPS `to_code` as
+`latitude,longitude` (e.g. CDG → `48.8566,2.3522`); the ATLAS
+zone-code path 400s for Paris, so the planner passes coordinates.
 
 ### Slot state as projection
 
@@ -271,8 +282,9 @@ for the full transport description.
 
 This playbook was authored against the retired Python runtime. The
 production Rust runtime parses it against a strict typed schema, and
-three Python-era traits had to be (or still need to be) reconciled.
-The general catalogue is on the
+three Python-era traits had to be reconciled — all three are now
+fixed and the planner runs end-to-end on prod (v48). The general
+catalogue is on the
 [Python → Rust migration](python-to-rust-migration) page; the
 playbook-specific status:
 
@@ -290,27 +302,21 @@ playbook-specific status:
    → load_slot_state → extract_turn → persist_turn_docs_atomically →
    append_turn_events_atomically` with 0 failures.
 
-2. **Open — routing reads the wrong result path.** The
-   `next.when:` arcs after `append_turn_events_atomically` read
-   `extract_turn.context.first_tool`, but the Rust worker exposes the
-   python step's result one level deeper, at
-   `extract_turn.context.data.first_tool`. So every routing arc
-   evaluates false and the run wedges before any `call_<provider>`
-   step fires. All `extract_turn.context.<field>` references need an
-   audit. Tracked:
+2. **Fixed — routing result-path drift.** The `next.when:` arcs
+   read `extract_turn.first_tool` against the Rust worker's actual
+   step-result shape (the Python-era `extract_turn.context.first_tool`
+   wedged every arc). All `extract_turn.<field>` references were
+   audited and aligned. Tracked:
    [noetl/ai-meta#135](https://github.com/noetl/ai-meta/issues/135).
+   Verified live: each intent routes to exactly one `call_<provider>`
+   arc and the run reaches `final_result: COMPLETED`.
 
-3. **Gated — MCP child results don't flow back.**
-   `normalize_tool_response` consumes the *whole result* of
-   `call_google_places` / `call_duffel_offers`
-   / `call_duffel_create_order`, and `extract_turn` consumes
-   `load_slot_state.data`. But the Rust `playbook` tool never returns
-   a child playbook's result — async mode returns `{status,
-   execution_id}` and blocking (`return_step`) returns the execution
-   *status*, not the output. So even once routing is fixed (gap 2),
-   a provider-backed turn can't build a real itinerary until the
-   runtime gains a synchronous result-returning sub-playbook
-   invocation. Tracked as gated issue
+3. **Fixed — MCP child results flow back.** The Rust `playbook` tool
+   now returns the child playbook's real result (tools 3.18.0
+   `return_result`) and forwards an explicit `payload:` (tools
+   3.18.1). `normalize_tool_response` receives the full provider
+   response, so a provider-backed turn builds a real itinerary.
+   Tracked:
    [noetl/ai-meta#136](https://github.com/noetl/ai-meta/issues/136).
    See [Python → Rust migration §5](python-to-rust-migration).
 
