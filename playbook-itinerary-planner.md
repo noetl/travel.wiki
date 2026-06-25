@@ -42,7 +42,7 @@ executes 8-9. The full list:
 | `extract_turn` | `python` | LLM JSON-mode extraction. Decides slot updates, tool requests, and what to render. |
 | `persist_turn_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Writes the projected slot state for the turn. |
 | `append_turn_events_atomically` | `playbook` → `mcp/firestore.batch_append_events` | Persists the user message, slot update, and optional tool-call event in sequence. |
-| `call_google_places` / `call_duffel_offers` / `call_duffel_create_order` | `playbook` → `mcp/<provider>` | Exactly one fires per turn (or `skip_tool_dispatch` for a no-tool turn), based on `extract_turn`'s decision. Amadeus hotel search was removed (Amadeus dropped developer-API support). |
+| `call_google_places` / `call_duffel_offers` / `call_duffel_create_order` / `call_hotelbeds_hotels` | `playbook` → `mcp/<provider>` | Exactly one fires per turn (or `skip_tool_dispatch` for a no-tool turn), based on `extract_turn`'s decision. Hotels come from **HotelBeds (APITUDE)** via `mcp/hotelbeds.search_hotels`, which replaced the removed Amadeus hotel search (Amadeus dropped developer-API support). |
 | `normalize_tool_response` | `python` | Coerces provider-specific responses into the shared internal shape. |
 | `render_widget_chat` | `python` | Builds the widget envelope(s) to send to the SPA. |
 | `persist_render_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Persists tool replay docs, the final slot projection, and calendar-event docs when present. |
@@ -112,6 +112,22 @@ catalog under
 [`automation/agents/mcp/`](https://github.com/noetl/ops/tree/main/automation/agents)
 in `noetl/ops`. Adding a new provider is adding one MCP
 playbook plus a new `call_<provider>` step here.
+
+Current providers:
+
+| Domain | Provider | MCP playbook | Tool used by the planner |
+| :-- | :-- | :-- | :-- |
+| Places / enrichment | Google Places (New) | `automation/agents/mcp/google-places` | `search_text` |
+| Flights | Duffel (test) | `automation/agents/mcp/duffel` | `search_offers`, `create_order` |
+| Hotels | **HotelBeds (APITUDE)** | `automation/agents/mcp/hotelbeds` | `search_hotels` |
+| State / events | Firestore | `automation/agents/mcp/firestore` | `get_doc`, `batch_*` |
+
+HotelBeds replaced the removed Amadeus hotel search. Its MCP
+playbook authenticates with the HotelBeds `Api-key` + per-request
+`X-Signature = SHA256(apikey + secret + unix_seconds)`, reading the
+`apikey`/`secret` from the GSM secret `hotelbeds-api-test` via the
+worker pod's Workload Identity (the same library-free pattern as the
+google-places MCP). No secret values live in the playbook.
 
 ### Slot state as projection
 
