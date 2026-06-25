@@ -143,18 +143,116 @@ synchronous, result-returning sub-playbook invocation). Tracked as
 Do not work around it by inlining MCP logic or round-tripping
 results through Firestore — that changes the architecture.
 
-## 6. Step-result accessor paths differ (`.context.data.`)
+## 6. Step-result accessor paths: drop `.context` entirely
 
-A `python` step returns a `result` dict. The Rust worker wraps it,
-so a field the step set at the top of `result` (e.g.
-`result["first_tool"]`) is exposed downstream at
-`{{ <step>.context.data.first_tool }}`, **not**
-`{{ <step>.context.first_tool }}`. itinerary-planner's routing
-`when:` conditions read the shallower path and resolve `null`,
-so the tool-dispatch arcs never fire. Audit every
-`{{ <step>.context.<field> }}` reference against the actual
-result envelope. Tracked:
-[noetl/ai-meta#135](https://github.com/noetl/ai-meta/issues/135).
+A `python` step returns a `result` dict. The Rust worker wraps it
+in a nested envelope; downstream steps must reference the **bare
+step name + field**, with no `.context` segment.
+
+**Verified from a real prod event** (execution
+`328414768463355904`, `extract_turn` `call.done` result): the
+stored envelope is
+
+```
+{ "status": ...,
+  "context": { "result": { "context": { "data": {
+      "first_tool": "mcp/google-places.search_text", ... } } } } }
+```
+
+so in the raw row the value sits at
+`context → result → context → data → first_tool`. But you never
+write that path in a template. The orchestrator's
+`extract_user_data` ([`state.rs`](https://github.com/noetl/server/blob/main/orchestrate-core/src/state.rs))
+unwraps `context.result.context.data` and `build_context` exposes
+the inner dict **two** ways:
+
+| Template | Resolves? |
+| :-- | :-- |
+| `{{ extract_turn.first_tool }}` | ✅ the value |
+| `{{ extract_turn.data.first_tool }}` | ✅ synthetic `.data` mirror |
+| `{{ extract_turn.context.first_tool }}` | ❌ `null` |
+| `{{ extract_turn.context.data.first_tool }}` | ❌ `null` |
+
+itinerary-planner was authored with the `.context.` form on ~23
+references (the routing `when:` guards on `append_turn_events`, the
+MCP `arguments:`, every `normalize_tool_response` / `render_widget_chat`
+input). All resolved `null`, so the five tool-dispatch arcs read an
+empty `first_tool` and every one **skipped** — the execution wedged
+at `append_turn_events_atomically` in `RUNNING` forever.
+
+Fix: delete the `.context` segment from every step-result reference.
+`{{ extract_turn.context.first_tool }}` → `{{ extract_turn.first_tool }}`.
+The steps that already worked (`normalize_input.thread_path`,
+`load_slot_state.data`) used the bare/`.data` form — match them.
+Tracked: [noetl/ai-meta#135](https://github.com/noetl/ai-meta/issues/135).
+
+## 7. Exclusive arcs skip non-selected targets *terminally* — don't point a shared convergence node at one
+
+`next.spec.mode: exclusive` selects the first arc whose `when:` is
+true and emits `step.skipped` for **every other arc target**. That
+skip is terminal: a later step routing to a skipped node cannot
+revive it, so the run wedges.
+
+itinerary-planner hit this twice once §6 unblocked the arcs:
+
+- `render_widget_chat` was both an exclusive arc of
+  `append_turn_events` (`when: first_tool == ''`) **and** the
+  unconditional successor of `normalize_tool_response`. On a
+  tool turn the empty-`first_tool` arc is false → `render_widget_chat`
+  skipped → `normalize_tool_response`'s arc can't run it → wedge at
+  `normalize_tool_response`.
+- `append_render_events_atomically` had the identical shape under
+  `render_widget_chat` (`post_docs == 0`) vs the successor of
+  `persist_render_docs_atomically`.
+
+The working pattern is already in the same playbook: the four
+`call_*` MCP steps all fan into `normalize_tool_response` via
+**unconditional** arcs, and the conditionality lives on each
+branch step's *entry*. A skipped branch step's unconditional arc
+does **not** skip the shared target (only a false `when:` arc on
+the *selected-exclusive* set does).
+
+Fix: never list a shared convergence node as a conditional
+exclusive arc. Route the odd branch through a dedicated `noop`
+that fans in unconditionally:
+
+```yaml
+# append_turn_events arcs: 4 call_* (conditional) + skip_tool_dispatch (when first_tool=='')
+- step: skip_tool_dispatch          # noop
+  when: "{{ extract_turn.first_tool == '' }}"
+# skip_tool_dispatch -> normalize_tool_response (unconditional)
+# normalize_tool_response -> render_widget_chat (single, unconditional predecessor)
+```
+
+itinerary-planner added `skip_tool_dispatch` and
+`skip_render_persist` for exactly this. Audit: a node reached by a
+conditional arc **and** any other arc is the smell.
+
+## 8. Arc-level `set: ctx.*` is one-hop-transient — reference the producing step instead
+
+The Rust orchestrator persists **step-level** `set:` blocks as
+durable `ctx.updated` events (folded into context for all later
+steps). **Arc-level** `set:` (a `set:` under `next.arcs[]`) is
+*not* persisted — it is rendered and merged into the **immediate
+next** step's command context only
+([`orchestrator.rs`](https://github.com/noetl/server/blob/main/orchestrate-core/src/orchestrator.rs)
+`arc_set_vars` → `apply_set_mutations` on `step_context`), then
+discarded. No `ctx.updated` event is emitted.
+
+itinerary-planner set `ctx.first_widget` / `ctx.post_events` /
+`ctx.bot_message` on the arc out of `render_widget_chat`, then read
+them two and three steps later in `append_render_events_atomically`
+and `final_result`. Only the one-hop neighbour
+(`persist_render_docs_atomically`, reading `ctx.post_docs`) saw its
+value; the widget events and the caller-facing `render` came back
+empty — the trip "completed" but delivered nothing.
+
+Fix: read the producing step directly. A completed step's result
+stays in the `steps` map for the whole execution, so
+`{{ render_widget_chat.post_events }}` /
+`{{ render_widget_chat.first_widget }}` resolve from any later
+step. Drop the arc `set:` blocks and repoint every `ctx.*`
+consumer at `render_widget_chat.*`.
 
 ## How to validate a migrated playbook
 
