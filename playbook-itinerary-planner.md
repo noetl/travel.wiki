@@ -15,8 +15,7 @@ Given a user message in a chat thread, the playbook:
 1. Loads current trip-planning state (slots: destination, dates,
    travelers, etc.) from Firestore.
 2. Asks an LLM to extract slot updates from the user input and
-   decide which tools (if any) to call (Google Places, Duffel,
-   Amadeus, etc.).
+   decide which tools (if any) to call (Google Places, Duffel).
 3. Calls the tools through their MCP playbooks.
 4. Normalizes responses into the slot state and persists the
    update through batched Firestore MCP calls.
@@ -43,7 +42,7 @@ executes 8-9. The full list:
 | `extract_turn` | `python` | LLM JSON-mode extraction. Decides slot updates, tool requests, and what to render. |
 | `persist_turn_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Writes the projected slot state for the turn. |
 | `append_turn_events_atomically` | `playbook` → `mcp/firestore.batch_append_events` | Persists the user message, slot update, and optional tool-call event in sequence. |
-| `call_google_places` / `call_duffel_offers` / `call_amadeus_hotels` / `call_duffel_create_order` | `playbook` → `mcp/<provider>` | Exactly one fires per turn, based on `extract_turn`'s decision. |
+| `call_google_places` / `call_duffel_offers` / `call_duffel_create_order` | `playbook` → `mcp/<provider>` | Exactly one fires per turn (or `skip_tool_dispatch` for a no-tool turn), based on `extract_turn`'s decision. Amadeus hotel search was removed (Amadeus dropped developer-API support). |
 | `normalize_tool_response` | `python` | Coerces provider-specific responses into the shared internal shape. |
 | `render_widget_chat` | `python` | Builds the widget envelope(s) to send to the SPA. |
 | `persist_render_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Persists tool replay docs, the final slot projection, and calendar-event docs when present. |
@@ -73,8 +72,7 @@ workload:
     text: "trip to Paris"
   firestore_database: "(default)"
   ai_provider: "openai"                 # openai / anthropic
-  flight_provider: "duffel"             # duffel / amadeus
-  amadeus_env: "test"
+  flight_provider: "duffel"             # duffel
   duffel_env: "test"
 ```
 
@@ -107,7 +105,7 @@ JSON object.
 
 ### Provider abstraction through MCP playbooks
 
-The playbook does not import Duffel or Amadeus directly. It
+The playbook does not import Duffel directly. It
 calls `tool: agent, framework: noetl, entrypoint: automation/agents/mcp/duffel`
 (and similar). Each provider is a separate playbook in the
 catalog under
@@ -276,7 +274,7 @@ playbook-specific status:
 
 3. **Gated — MCP child results don't flow back.**
    `normalize_tool_response` consumes the *whole result* of
-   `call_google_places` / `call_duffel_offers` / `call_amadeus_hotels`
+   `call_google_places` / `call_duffel_offers`
    / `call_duffel_create_order`, and `extract_turn` consumes
    `load_slot_state.data`. But the Rust `playbook` tool never returns
    a child playbook's result — async mode returns `{status,

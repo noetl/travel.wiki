@@ -124,7 +124,7 @@ invoked once per user message and runs through ~16 steps:
 - persist_slot_state
 - append_slot_update_event
 - (one of) call_google_places / call_duffel_offers /
-  call_amadeus_hotels / call_duffel_create_order
+  call_duffel_create_order / skip_tool_dispatch
 - normalize_tool_response
 - persist_tool_slot_state
 - persist_api_call
