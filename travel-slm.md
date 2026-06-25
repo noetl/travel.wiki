@@ -55,16 +55,47 @@ set, and the deterministic Python reference in `itinerary-planner.yaml`.
   `slm_shadow`) so we A/B and shadow-eval before any cutover. Routing arcs
   and widget contracts stay unchanged.
 
+## MLOps via NoETL playbooks (dogfooding requirement)
+
+**Hard requirement:** *every* MLOps stage — not just serving — runs **as a NoETL
+playbook**, never an external script. The SLM dogfoods the platform; its own
+lifecycle is event-sourced, replayable, and observable like everything else.
+Playbooks live under `automation/mlops/travel-slm/`.
+
+| Stage | Playbook | Capability needed | Gap |
+|---|---|---|---|
+| Dataset | `dataset_build` | teacher API (http + keychain) · event-log replay · large-artifact storage · dataset registry | G3 |
+| Train | `finetune` | GPU container/k8s-Job dispatch · long-running async (hours) · artifact storage + model registry | G1, G2, G3 |
+| Eval | `eval` | http/python metrics vs OpenAI ceiling + deterministic floor · model registry | G3 |
+| Shadow | `shadow_eval` | event-log read via server API (planner `slm_shadow` flag) | — |
+| Package | `package` | quantize/build job · artifact storage + model registry | G1, G3 |
+| Deploy + A/B flip | `deploy` | ops deploy automation · catalog flag-flip · http smoke | — |
+| Cron | `retrain_orchestrator` | schedule/cron · playbook composition | — |
+
+### NoETL runtime capability gaps (design-flagged, tracked)
+
+Playbook-based MLOps at training scale needs three platform capabilities NoETL
+doesn't have today — **flagged, not built** by Phase 0:
+
+- **G1 ([#70](https://github.com/noetl/travel/issues/70))** — GPU container / k8s-Job dispatch tool (`noetl/tools`+`worker`+`ops`).
+- **G2 ([#71](https://github.com/noetl/travel/issues/71))** — long-running async job orchestration (callback/poll for hours-long jobs; `noetl/server`+`worker`).
+- **G3 ([#72](https://github.com/noetl/travel/issues/72))** — large binary artifact storage + model/dataset registry in the catalog (`noetl/server`+`noetl`; builds on the result tier, ai-meta#104).
+
+`dataset_build`, `eval`, `shadow_eval` run on **existing tool kinds today**, so
+Phase 1 is not blocked; `finetune`/`package` are gated on G1–G3 (buildable in
+parallel with Phase 1).
+
 ## Phases (each is a child issue)
 
-| Phase | What | Touches prod? |
-|---|---|---|
-| 0 — RFC | This design + contract + decisions | No |
-| 1 — Dataset + baseline | Teacher-bootstrap dataset (OpenAI + deterministic oracle), eval harness, measure ceiling/floor/baseline | No |
-| 2 — Train / fine-tune | LoRA/QLoRA chosen model + grammar decoding; hit offline targets | No |
-| 3 — Serve + integrate | In-cluster inference service + `mcp/travel-slm` playbook + planner flags; kind-validate | Flagged, default OpenAI |
-| 4 — Shadow-eval | `slm_shadow: true` vs OpenAI; match-rate + latency + widget-validity | Shadow only |
-| 5 — Gated cutover | Flip engine flags per-pass on metric bar; instant rollback | Gated |
+| Phase | Playbook(s) | What | Touches prod? |
+|---|---|---|---|
+| 0 — RFC | — | This design + contract + decisions | No |
+| 1 — Dataset + baseline (#64) | `dataset_build`, `eval` | Teacher-bootstrap dataset (OpenAI + deterministic oracle), eval harness, measure ceiling/floor/baseline | No |
+| 2 — Train / fine-tune (#65) | `finetune`, `package` | LoRA/QLoRA chosen model + grammar decoding; hit offline targets — gated on G1–G3 | No |
+| 3 — Serve + integrate (#66) | `deploy` + `mcp/travel-slm` | In-cluster inference service + playbook + planner flags; kind-validate | Flagged, default OpenAI |
+| 4 — Shadow-eval (#67) | `shadow_eval` | `slm_shadow: true` vs OpenAI; match-rate + latency + widget-validity | Shadow only |
+| 5 — Gated cutover (#68) | `deploy` (flag-flip) | Flip engine flags per-pass on metric bar; instant rollback | Gated |
+| Ongoing — retrain/eval cron | `retrain_orchestrator` | Scheduled drift-check → conditional retrain → eval → shadow | No (until cutover) |
 
 ## Success metrics (vs OpenAI baseline)
 
