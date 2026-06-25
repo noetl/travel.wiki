@@ -10,6 +10,7 @@
 - [Playbook: itinerary-planner](playbook-itinerary-planner)
 - [Playbook: calendar/list](playbook-calendar-list)
 - [Python → Rust migration](python-to-rust-migration)
+- [Travel-domain SLM](travel-slm)
 
 **Integration**
 
