@@ -7,7 +7,22 @@ Muno itinerary-planner with a **local, travel-domain Small Language
 Model (SLM)**. Full design lives in the repo RFC:
 [`docs/rfc/travel-slm.md`](https://github.com/noetl/travel/blob/main/docs/rfc/travel-slm.md).
 
+> **Reference implementation of the NoETL Domain-Specific SLM platform.**
+> This travel SLM is the worked example that proves the generalized,
+> multi-domain *Domain-Specific SLM platform* umbrella
+> [noetl/ai-meta#139](https://github.com/noetl/ai-meta/issues/139) end-to-end.
+> That platform extracts this work's MLOps-as-playbooks pattern
+> (`automation/mlops/travel-slm/<stage>` + the RFC §6A capability gaps)
+> into a reusable, config-driven framework any org instantiates by writing
+> one `slm.config.yaml`. The generic `automation/mlops/slm/<stage>`
+> templates are extracted from travel's playbooks; the §6A capability gaps
+> **#70 / #71 / #72** are the seeds of the domain-agnostic platform
+> foundations G1 / G2 / G3 (ai-meta #144 / #145 / #146). No scope change
+> here — travel stays the travel SLM. See the platform RFC
+> [`docs/rfc/domain-slm-platform.md`](https://github.com/noetl/ai-meta/blob/main/docs/rfc/domain-slm-platform.md).
+
 - **Umbrella issue:** [noetl/travel#63](https://github.com/noetl/travel/issues/63) (`epic` / `slm` / `ml`) · children #64–#68 (one per phase)
+- **Platform umbrella (reference impl):** [noetl/ai-meta#139](https://github.com/noetl/ai-meta/issues/139) — Domain-Specific SLM platform
 - **Related:** [Python → Rust migration](python-to-rust-migration) ·
   noetl/ai-meta#137 (provider auth) · noetl/ai-meta#130 / #136 (per-hop latency)
 
