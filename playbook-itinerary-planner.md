@@ -115,19 +115,31 @@ playbook plus a new `call_<provider>` step here.
 
 Current providers:
 
-| Domain | Provider | MCP playbook | Tool used by the planner |
-| :-- | :-- | :-- | :-- |
-| Places / enrichment | Google Places (New) | `automation/agents/mcp/google-places` | `search_text` |
-| Flights | Duffel (test) | `automation/agents/mcp/duffel` | `search_offers`, `create_order` |
-| Hotels | **HotelBeds (APITUDE)** | `automation/agents/mcp/hotelbeds` | `search_hotels` |
-| State / events | Firestore | `automation/agents/mcp/firestore` | `get_doc`, `batch_*` |
+| Domain | Provider | MCP playbook | Tool | Wired into planner? |
+| :-- | :-- | :-- | :-- | :-- |
+| Places / enrichment | Google Places (New) | `automation/agents/mcp/google-places` | `search_text` | yes |
+| Flights | Duffel (test) | `automation/agents/mcp/duffel` | `search_offers`, `create_order` | yes |
+| Hotels | **HotelBeds (APITUDE) — Hotel Booking** | `automation/agents/mcp/hotelbeds` | `search_hotels` | yes |
+| Activities | **HotelBeds (APITUDE) — Activities** | `automation/agents/mcp/hotelbeds-activities` | `search_activities` | standalone (follow-up) |
+| Transfers | **HotelBeds (APITUDE) — Transfers** | `automation/agents/mcp/hotelbeds-transfers` | `search_transfers` | standalone (follow-up) |
+| State / events | Firestore | `automation/agents/mcp/firestore` | `get_doc`, `batch_*` | yes |
 
-HotelBeds replaced the removed Amadeus hotel search. Its MCP
-playbook authenticates with the HotelBeds `Api-key` + per-request
-`X-Signature = SHA256(apikey + secret + unix_seconds)`, reading the
-`apikey`/`secret` from the GSM secret `hotelbeds-api-test` via the
-worker pod's Workload Identity (the same library-free pattern as the
-google-places MCP). No secret values live in the playbook.
+HotelBeds replaced the removed Amadeus hotel search. There are
+**three independent HotelBeds APITUDE products**, each its own
+playbook with its own apikey/secret, GSM secret, keychain credential,
+base path, and rate limit — but a shared auth scheme: `Api-key` +
+per-request `X-Signature = SHA256(apiKey + secret + unix_seconds)`,
+plus `Accept-Encoding: gzip`. Each reads its `apikey`/`secret` from
+its GSM secret (`hotelbeds-hotels-test` / `hotelbeds-activities-test`
+/ `hotelbeds-transfers-test`) via the worker pod's Workload Identity
+(the same library-free pattern as the google-places MCP). No secret
+values live in the playbooks.
+
+Only **hotels** is wired into the planner's routing today (the
+`call_hotelbeds_hotels` step). Activities and transfers are
+registered in the catalog and callable as MCP servers directly;
+wiring their intents into `extract_turn` (new producer branches +
+`activity_list` / `transfer_list` widgets) is a follow-up.
 
 ### Slot state as projection
 
