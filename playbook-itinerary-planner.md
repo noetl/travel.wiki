@@ -30,23 +30,30 @@ load.
 
 ## Workflow steps (in order)
 
-The playbook has 14 declared steps. A normal provider-backed
-turn executes 11 steps because only one provider branch runs.
-A render-only turn executes 8-9 steps. The full list:
+The playbook declares a `start` entry step plus the business
+steps below. A normal provider-backed turn executes ~11 business
+steps because only one provider branch runs. A render-only turn
+executes 8-9. The full list:
 
 | Step | Tool | Notes |
 |---|---|---|
+| `start` | `noop` | Entry step the Rust runtime requires; routes to `normalize_input`. See [Python → Rust migration §2](python-to-rust-migration). |
 | `normalize_input` | `python` | Validates and normalizes the incoming user-message payload. |
-| `load_slot_state` | `agent` → `mcp/firestore.get_doc` | Reads `chat_threads/<id>/slot_state/current` projection. |
+| `load_slot_state` | `playbook` → `mcp/firestore.get_doc` | Reads `chat_threads/<id>/slot_state/current` projection. |
 | `extract_turn` | `python` | LLM JSON-mode extraction. Decides slot updates, tool requests, and what to render. |
-| `persist_turn_docs_atomically` | `agent` → `mcp/firestore.batch_set_docs` | Writes the projected slot state for the turn. |
-| `append_turn_events_atomically` | `agent` → `mcp/firestore.batch_append_events` | Persists the user message, slot update, and optional tool-call event in sequence. |
-| `call_google_places` / `call_duffel_offers` / `call_amadeus_hotels` / `call_duffel_create_order` | `agent` → `mcp/<provider>` | Exactly one fires per turn, based on `extract_turn`'s decision. |
+| `persist_turn_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Writes the projected slot state for the turn. |
+| `append_turn_events_atomically` | `playbook` → `mcp/firestore.batch_append_events` | Persists the user message, slot update, and optional tool-call event in sequence. |
+| `call_google_places` / `call_duffel_offers` / `call_amadeus_hotels` / `call_duffel_create_order` | `playbook` → `mcp/<provider>` | Exactly one fires per turn, based on `extract_turn`'s decision. |
 | `normalize_tool_response` | `python` | Coerces provider-specific responses into the shared internal shape. |
 | `render_widget_chat` | `python` | Builds the widget envelope(s) to send to the SPA. |
-| `persist_render_docs_atomically` | `agent` → `mcp/firestore.batch_set_docs` | Persists tool replay docs, the final slot projection, and calendar-event docs when present. |
-| `append_render_events_atomically` | `agent` → `mcp/firestore.batch_append_events` | Persists the tool response, widget envelope(s), and chat event in sequence. |
+| `persist_render_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Persists tool replay docs, the final slot projection, and calendar-event docs when present. |
+| `append_render_events_atomically` | `playbook` → `mcp/firestore.batch_append_events` | Persists the tool response, widget envelope(s), and chat event in sequence. |
 | `final_result` | `python` | Composes the final result the SPA gets in the GraphQL `executePlaybook` response. |
+
+> The MCP sub-playbook calls use `tool: kind: playbook` (`path:` +
+> `payload:`). They were originally authored as the Python
+> `kind: agent` shape, which the Rust runtime rejects — see
+> [Rust runtime conformance](#rust-runtime-conformance--known-gaps).
 
 The event stream remains replayable from Firestore. Batching only
 collapses multiple adjacent Firestore writes into one MCP invocation;
@@ -234,8 +241,59 @@ as the primary signal for refreshing the `CalendarView` widget.
 writing calendar events.  See [Gateway integration](gateway-integration)
 for the full transport description.
 
+## Rust runtime conformance & known gaps
+
+This playbook was authored against the retired Python runtime. The
+production Rust runtime parses it against a strict typed schema, and
+three Python-era traits had to be (or still need to be) reconciled.
+The general catalogue is on the
+[Python → Rust migration](python-to-rust-migration) page; the
+playbook-specific status:
+
+1. **Fixed — `kind: agent` → `kind: playbook`.** All 9 MCP
+   sub-playbook calls used the Python `kind: agent` shape, which is
+   not a Rust `ToolKind`; the server rejected the playbook at
+   execute time with
+   `400 … ToolDefinition at line 125` (the `load_slot_state` step).
+   Converted to `kind: playbook` (`entrypoint:`→`path:`, drop
+   `framework:`, keep `payload:`) + added the required `start` step.
+   Shipped in [noetl/travel#59](https://github.com/noetl/travel/pull/59);
+   the 4 MCP dep playbooks got their own `start` step in
+   [noetl/ops#209](https://github.com/noetl/ops/pull/209). After this,
+   "trip to Paris" parses, validates, and drives `start → normalize_input
+   → load_slot_state → extract_turn → persist_turn_docs_atomically →
+   append_turn_events_atomically` with 0 failures.
+
+2. **Open — routing reads the wrong result path.** The
+   `next.when:` arcs after `append_turn_events_atomically` read
+   `extract_turn.context.first_tool`, but the Rust worker exposes the
+   python step's result one level deeper, at
+   `extract_turn.context.data.first_tool`. So every routing arc
+   evaluates false and the run wedges before any `call_<provider>`
+   step fires. All `extract_turn.context.<field>` references need an
+   audit. Tracked:
+   [noetl/ai-meta#135](https://github.com/noetl/ai-meta/issues/135).
+
+3. **Gated — MCP child results don't flow back.**
+   `normalize_tool_response` consumes the *whole result* of
+   `call_google_places` / `call_duffel_offers` / `call_amadeus_hotels`
+   / `call_duffel_create_order`, and `extract_turn` consumes
+   `load_slot_state.data`. But the Rust `playbook` tool never returns
+   a child playbook's result — async mode returns `{status,
+   execution_id}` and blocking (`return_step`) returns the execution
+   *status*, not the output. So even once routing is fixed (gap 2),
+   a provider-backed turn can't build a real itinerary until the
+   runtime gains a synchronous result-returning sub-playbook
+   invocation. Tracked as gated issue
+   [noetl/ai-meta#136](https://github.com/noetl/ai-meta/issues/136).
+   See [Python → Rust migration §5](python-to-rust-migration).
+
+Umbrella: [noetl/travel#60](https://github.com/noetl/travel/issues/60).
+
 ## Related
 
+- [Python → Rust migration](python-to-rust-migration) — the
+  authoring-drift catalogue this playbook surfaced.
 - [Architecture](architecture) — where this playbook fits.
 - [Business data via playbooks](business-data-via-playbooks) — the
   pattern view: every read/write through a playbook step, never
