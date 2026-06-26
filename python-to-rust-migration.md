@@ -205,8 +205,10 @@ itinerary-planner hit this twice once §6 unblocked the arcs:
   `render_widget_chat` (`post_docs == 0`) vs the successor of
   `persist_render_docs_atomically`.
 
-The working pattern is already in the same playbook: the four
-`call_*` MCP steps all fan into `normalize_tool_response` via
+The working pattern is already in the same playbook: the six
+`call_*` MCP steps (google-places, duffel-offers, duffel-create-order,
+hotelbeds-hotels, hotelbeds-activities, hotelbeds-transfers) all fan
+into `normalize_tool_response` via
 **unconditional** arcs, and the conditionality lives on each
 branch step's *entry*. A skipped branch step's unconditional arc
 does **not** skip the shared target (only a false `when:` arc on
@@ -217,7 +219,7 @@ exclusive arc. Route the odd branch through a dedicated `noop`
 that fans in unconditionally:
 
 ```yaml
-# append_turn_events arcs: 4 call_* (conditional) + skip_tool_dispatch (when first_tool=='')
+# append_turn_events arcs: 6 call_* (conditional) + skip_tool_dispatch (when first_tool=='')
 - step: skip_tool_dispatch          # noop
   when: "{{ extract_turn.first_tool == '' }}"
 # skip_tool_dispatch -> normalize_tool_response (unconditional)

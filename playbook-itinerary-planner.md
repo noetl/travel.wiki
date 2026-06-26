@@ -122,8 +122,8 @@ step):
 | Places / enrichment | Google Places (New) | "trip to …", destination anchor → `mcp/google-places.search_text` | `automation/agents/mcp/google-places` · `search_text` | OAuth bearer minted from the GKE metadata server (Workload Identity / OIDC); no API key for searchText | metadata-server token (no GSM secret; WI binding of the worker KSA) | **LIVE** |
 | Flights | Duffel (test) | flight / "fly to …" → `mcp/duffel.search_offers`, book → `create_order` | `automation/agents/mcp/duffel` · `search_offers`, `create_order` | Bearer token | `noetl.credential` · `duffel_token` (AES-encrypted by `NOETL_SECRET_KEY`) | **pending Duffel token refresh** |
 | Hotels | HotelBeds (APITUDE) — Hotel Booking | "hotels in …" → `mcp/hotelbeds.search_hotels` | `automation/agents/mcp/hotelbeds` · `search_hotels` | `Api-key` + `X-Signature = SHA256(apiKey+secret+unix_seconds)`, `Accept-Encoding: gzip` | GSM `hotelbeds-hotels-test` via worker WI | **LIVE** |
-| Activities | HotelBeds (APITUDE) — Activities | "things to do in …" → `mcp/hotelbeds-activities.search_activities` | `automation/agents/mcp/hotelbeds-activities` · `search_activities` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-activities-test` via worker WI | **LIVE** |
-| Transfers | HotelBeds (APITUDE) — Transfers | "airport transfer from … to …" → `mcp/hotelbeds-transfers.search_transfers` | `automation/agents/mcp/hotelbeds-transfers` · `search_transfers` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-transfers-test` via worker WI | **LIVE** |
+| Activities | HotelBeds (APITUDE) — Activities | "things to do in …" → `mcp/hotelbeds-activities.search_activities` | `automation/agents/mcp/hotelbeds-activities` · `search_activities` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-activities-test` via worker WI | **data live as a direct tool**; planner route shipped in [travel#62](https://github.com/noetl/travel/pull/62), **prod register + planner-route verification pending** |
+| Transfers | HotelBeds (APITUDE) — Transfers | "airport transfer from … to …" → `mcp/hotelbeds-transfers.search_transfers` | `automation/agents/mcp/hotelbeds-transfers` · `search_transfers` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-transfers-test` via worker WI | **data live as a direct tool**; planner route shipped in [travel#62](https://github.com/noetl/travel/pull/62), **prod register + planner-route verification pending** |
 | State / events | Firestore | (always, not intent-gated) | `automation/agents/mcp/firestore` · `get_doc`, `batch_*` | Workload Identity | metadata-server token | **LIVE** |
 
 HotelBeds replaced the removed Amadeus hotel search. There are
@@ -139,14 +139,28 @@ its searchText bearer from the metadata server rather than importing
 `google.auth`). No secret values live in the playbooks.
 
 All three HotelBeds products plus Google Places are wired into the
-planner's routing and **verified live on prod** (planner v48,
-2026-06-25): "hotels in Paris" → `call_hotelbeds_hotels`, "things to
-do in Paris" → `call_hotelbeds_activities`, "airport transfer from
-CDG to Paris" → `call_hotelbeds_transfers`, "trip to Paris" →
+planner's routing: "hotels in Paris" → `call_hotelbeds_hotels`,
+"things to do in Paris" → `call_hotelbeds_activities`, "airport
+transfer to Paris" → `call_hotelbeds_transfers`, "trip to Paris" →
 `call_google_places` — each routes exclusively (every other dispatch
-arc skips) and returns real data. **Flights (Duffel)** is wired but
-returns a credential error until the test `duffel_token` is
-refreshed — the only remaining pending provider.
+arc skips).
+
+Verification status (2026-06-25):
+
+- **Hotels** — **verified live on prod through the planner** (v47,
+  real HotelBeds availability rendered into `hotel_list`).
+- **Google Places** — **verified live on prod through the planner**
+  (real Places search rendered into `place_list`).
+- **Activities + transfers** — both MCP tools return **real data on
+  prod as direct tools**; the planner routing to them shipped in
+  [travel#62](https://github.com/noetl/travel/pull/62) (commit
+  `8cdbd8f`) and is **accepted by the Rust runtime** (registered on
+  kind, v12) with routing/parse/widget logic validated locally. The
+  **prod catalog re-register + planner-routed live verification are
+  still pending** (prod stays on planner v47 until then; no v48 has
+  been registered).
+- **Flights (Duffel)** — wired but returns a credential error until
+  the test `duffel_token` is refreshed.
 
 Transfers take the destination's GPS `to_code` as
 `latitude,longitude` (e.g. CDG → `48.8566,2.3522`); the ATLAS
@@ -283,7 +297,9 @@ for the full transport description.
 This playbook was authored against the retired Python runtime. The
 production Rust runtime parses it against a strict typed schema, and
 three Python-era traits had to be reconciled — all three are now
-fixed and the planner runs end-to-end on prod (v48). The general
+fixed and the planner runs end-to-end on prod (v47; the
+activities/transfers wiring in travel#62 registers cleanly on the
+Rust runtime but its prod re-register is still pending). The general
 catalogue is on the
 [Python → Rust migration](python-to-rust-migration) page; the
 playbook-specific status:
