@@ -122,8 +122,8 @@ step):
 | Places / enrichment | Google Places (New) | "trip to …", destination anchor → `mcp/google-places.search_text` | `automation/agents/mcp/google-places` · `search_text` | OAuth bearer minted from the GKE metadata server (Workload Identity / OIDC); no API key for searchText | metadata-server token (no GSM secret; WI binding of the worker KSA) | **LIVE** |
 | Flights | Duffel (test) | flight / "fly to …" → `mcp/duffel.search_offers`, book → `create_order` | `automation/agents/mcp/duffel` · `search_offers`, `create_order` | Bearer token resolved by the in-python WI/GSM read (`_secret_bearer`: mint metadata-server token → read GSM → extract `.data.token`); same library-free pattern as HotelBeds / Google Places | GSM `duffel-api-test` via worker WI (worker GSA `noetl-worker-mcp@` holds `secretmanager.secretAccessor`) | **LIVE** |
 | Hotels | HotelBeds (APITUDE) — Hotel Booking | "hotels in …" → `mcp/hotelbeds.search_hotels` | `automation/agents/mcp/hotelbeds` · `search_hotels` | `Api-key` + `X-Signature = SHA256(apiKey+secret+unix_seconds)`, `Accept-Encoding: gzip` | GSM `hotelbeds-hotels-test` via worker WI | **LIVE** |
-| Activities | HotelBeds (APITUDE) — Activities | "things to do in …" → `mcp/hotelbeds-activities.search_activities` | `automation/agents/mcp/hotelbeds-activities` · `search_activities` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-activities-test` via worker WI | **data live as a direct tool**; planner route shipped in [travel#62](https://github.com/noetl/travel/pull/62), **prod register + planner-route verification pending** |
-| Transfers | HotelBeds (APITUDE) — Transfers | "airport transfer from … to …" → `mcp/hotelbeds-transfers.search_transfers` | `automation/agents/mcp/hotelbeds-transfers` · `search_transfers` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-transfers-test` via worker WI | **data live as a direct tool**; planner route shipped in [travel#62](https://github.com/noetl/travel/pull/62), **prod register + planner-route verification pending** |
+| Activities | HotelBeds (APITUDE) — Activities | "things to do in …" → `mcp/hotelbeds-activities.search_activities` | `automation/agents/mcp/hotelbeds-activities` · `search_activities` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-activities-test` via worker WI | **LIVE** — real `activity_list` rendered on prod (planner v1.5 / catalog v51) |
+| Transfers | HotelBeds (APITUDE) — Transfers | "airport transfer from … to …" → `mcp/hotelbeds-transfers.search_transfers` | `automation/agents/mcp/hotelbeds-transfers` · `search_transfers` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-transfers-test` via worker WI | **LIVE** — real `transfer_list` rendered on prod (planner v1.5 / catalog v51) |
 | State / events | Firestore | (always, not intent-gated) | `automation/agents/mcp/firestore` · `get_doc`, `batch_*` | Workload Identity | metadata-server token | **LIVE** |
 
 HotelBeds replaced the removed Amadeus hotel search. There are
@@ -145,31 +145,70 @@ transfer to Paris" → `call_hotelbeds_transfers`, "trip to Paris" →
 `call_google_places` — each routes exclusively (every other dispatch
 arc skips).
 
-Verification status (2026-06-25):
+Verification status (2026-06-26) — **Muno complete: all five
+providers reachable one-shot and rendering REAL provider data in
+their widgets** (planner v1.5, prod catalog v51). Each row below was
+driven end-to-end on prod and the rendered `first_widget` inspected
+(0 `synthetic-*` items):
 
-- **Hotels** — **verified live on prod through the planner** (v47,
-  real HotelBeds availability rendered into `hotel_list`).
-- **Google Places** — **verified live on prod through the planner**
-  (real Places search rendered into `place_list`).
-- **Activities + transfers** — planner routing **shipped in
-  [travel#62](https://github.com/noetl/travel/pull/62)** (commit
-  `8cdbd8f`) and **accepted by the Rust runtime** (registered on
-  kind, v12); routing/parse/widget logic validated locally (contract
-  smoke + ajv). Both MCP tools independently return real data on prod
-  as direct tools. A prod planner re-register to **v48** with live
-  verification is **reported in
-  [noetl/ai-meta#137](https://github.com/noetl/ai-meta/issues/137)
-  but not re-confirmed in this session** — treat the prod planner-route
-  status as unverified here until someone with prod access checks the
-  live catalog version.
-- **Flights (Duffel)** — **verified live on prod** (2026-06-26).
-  `mcp/duffel.search_offers` JFK→CDG returned **HTTP 201 + 10 real
-  Duffel test offers** (USD, e.g. \$231.58). The earlier `401
-  invalid_authorization_header` is gone: the bearer now resolves
-  via the in-python WI/GSM read of `duffel-api-test` (`.data.token`),
-  replacing the `noetl.credential`/keychain-wallet shapes that
-  rendered an empty bearer on the Rust runtime
+- **Places** — `place_list` with a real Google Place (e.g.
+  `ChIJD7fiBh9u5kcRYJSMaMOCCwQ`, "Paris").
+- **Hotels** — `hotel_list` with 10 real HotelBeds hotels (e.g.
+  `996693` "Hotel De La Villa Biron").
+- **Activities** — `activity_list` with 10 real HotelBeds activities
+  (e.g. `E-E10-CRUDINPAES` "Bateaux Parisiens – Paris Essentiel
+  Early Dinner Cruise").
+- **Transfers** — `transfer_list` with 10 real HotelBeds transfer
+  rates (e.g. a CDG→Paris shared `Shuttle`, €44.40).
+- **Flights (Duffel)** — `flight_list` with 10 real Duffel test
+  offers (e.g. `off_0000B7iOjrb8pMvzd8N0cc`, USD \$223.21). The
+  earlier `401 invalid_authorization_header` is gone: the bearer
+  resolves via the in-python WI/GSM read of `duffel-api-test`
+  (`.data.token`)
   ([noetl/ai-meta#151](https://github.com/noetl/ai-meta/issues/151)).
+
+**Why Duffel for flights, not HotelBeds.** HotelBeds APITUDE has no
+flights product — its three products are Hotel Booking, Activities,
+and Transfers. So flights are sourced from Duffel (test environment),
+which is also where the planner's `create_order` booking flow lives.
+HotelBeds covers the three lodging/ground products; Duffel covers
+air. Together with Google Places (destination enrichment) that is the
+full five-provider set.
+
+#### The synthetic-widget render bug (fixed v1.4 + v1.5)
+
+Through catalog **v49 (planner v1.3)** routing was correct and every
+`call_<provider>` tool returned real data, but the rendered widgets
+showed **synthetic placeholder items** (`synthetic-hotel-1`,
+`synthetic-activity-1`, …). Two independent defects on the render
+side — the same Python→Rust step-result drift class as
+[noetl/ai-meta#135](https://github.com/noetl/ai-meta/issues/135):
+
+1. **`.summary` accessor shadow (v1.4).** `normalize_tool_response`
+   returned its dict under the key `summary`, and `render_widget_chat`
+   read `{{ normalize_tool_response.summary }}`. The Rust runtime
+   shadows a step's `.summary` accessor with an auto-derived text
+   summary, so the input resolved to the response-summary **string**
+   instead of the dict — every provider widget collapsed to its
+   synthetic fallback. Fix: return the dict under a non-colliding key
+   `tool_result` and read `{{ normalize_tool_response.tool_result }}`.
+   This fixed places/hotels/transfers/flights.
+
+2. **>100 KB result-tier offload (v1.5).** Activities still rendered
+   synthetic after v1.4. The HotelBeds activities envelope duplicates
+   its items under both `control_data` and `data`, and the normalize
+   result carried that full envelope **twice** (`raw_response` plus an
+   unused top-level `raw`), pushing the result to ~118 KB. A step
+   result over the 100 KB result-tier threshold
+   ([noetl/ai-meta#104](https://github.com/noetl/ai-meta/issues/104))
+   is offloaded to object storage, and the off-server state builder
+   hands the **next** step a placeholder rather than rehydrating it —
+   so `render_widget_chat` saw an empty `tool_result` and fell back to
+   `synthetic-activity-1`. Smaller results (flights ~76 KB) stayed
+   inlined and rendered real. Fix: store only the lightweight envelope
+   metadata in `raw_response` and drop the unused `raw` key; the
+   activities result drops to ~25 KB and all five providers stay well
+   under the threshold.
 
 Transfers take the destination's GPS `to_code` as
 `latitude,longitude` (e.g. CDG → `48.8566,2.3522`); the ATLAS
