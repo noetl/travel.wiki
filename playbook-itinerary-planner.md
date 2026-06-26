@@ -120,7 +120,7 @@ step):
 | Domain | Provider | Routing intent (`extract_turn.first_tool`) | MCP playbook · tool | Auth scheme | Secret store · credential | Live on prod? |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | Places / enrichment | Google Places (New) | "trip to …", destination anchor → `mcp/google-places.search_text` | `automation/agents/mcp/google-places` · `search_text` | OAuth bearer minted from the GKE metadata server (Workload Identity / OIDC); no API key for searchText | metadata-server token (no GSM secret; WI binding of the worker KSA) | **LIVE** |
-| Flights | Duffel (test) | flight / "fly to …" → `mcp/duffel.search_offers`, book → `create_order` | `automation/agents/mcp/duffel` · `search_offers`, `create_order` | Bearer token | `noetl.credential` · `duffel_token` (AES-encrypted by `NOETL_SECRET_KEY`) | **pending Duffel token refresh** |
+| Flights | Duffel (test) | flight / "fly to …" → `mcp/duffel.search_offers`, book → `create_order` | `automation/agents/mcp/duffel` · `search_offers`, `create_order` | Bearer token resolved by the in-python WI/GSM read (`_secret_bearer`: mint metadata-server token → read GSM → extract `.data.token`); same library-free pattern as HotelBeds / Google Places | GSM `duffel-api-test` via worker WI (worker GSA `noetl-worker-mcp@` holds `secretmanager.secretAccessor`) | **LIVE** |
 | Hotels | HotelBeds (APITUDE) — Hotel Booking | "hotels in …" → `mcp/hotelbeds.search_hotels` | `automation/agents/mcp/hotelbeds` · `search_hotels` | `Api-key` + `X-Signature = SHA256(apiKey+secret+unix_seconds)`, `Accept-Encoding: gzip` | GSM `hotelbeds-hotels-test` via worker WI | **LIVE** |
 | Activities | HotelBeds (APITUDE) — Activities | "things to do in …" → `mcp/hotelbeds-activities.search_activities` | `automation/agents/mcp/hotelbeds-activities` · `search_activities` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-activities-test` via worker WI | **data live as a direct tool**; planner route shipped in [travel#62](https://github.com/noetl/travel/pull/62), **prod register + planner-route verification pending** |
 | Transfers | HotelBeds (APITUDE) — Transfers | "airport transfer from … to …" → `mcp/hotelbeds-transfers.search_transfers` | `automation/agents/mcp/hotelbeds-transfers` · `search_transfers` | `Api-key` + `X-Signature` (as hotels) | GSM `hotelbeds-transfers-test` via worker WI | **data live as a direct tool**; planner route shipped in [travel#62](https://github.com/noetl/travel/pull/62), **prod register + planner-route verification pending** |
@@ -159,8 +159,14 @@ Verification status (2026-06-25):
   **prod catalog re-register + planner-routed live verification are
   still pending** (prod stays on planner v47 until then; no v48 has
   been registered).
-- **Flights (Duffel)** — wired but returns a credential error until
-  the test `duffel_token` is refreshed.
+- **Flights (Duffel)** — **verified live on prod** (2026-06-26).
+  `mcp/duffel.search_offers` JFK→CDG returned **HTTP 201 + 10 real
+  Duffel test offers** (USD, e.g. \$231.58). The earlier `401
+  invalid_authorization_header` is gone: the bearer now resolves
+  via the in-python WI/GSM read of `duffel-api-test` (`.data.token`),
+  replacing the `noetl.credential`/keychain-wallet shapes that
+  rendered an empty bearer on the Rust runtime
+  ([noetl/ai-meta#151](https://github.com/noetl/ai-meta/issues/151)).
 
 Transfers take the destination's GPS `to_code` as
 `latitude,longitude` (e.g. CDG → `48.8566,2.3522`); the ATLAS
