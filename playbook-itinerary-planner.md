@@ -151,14 +151,17 @@ Verification status (2026-06-25):
   real HotelBeds availability rendered into `hotel_list`).
 - **Google Places** — **verified live on prod through the planner**
   (real Places search rendered into `place_list`).
-- **Activities + transfers** — both MCP tools return **real data on
-  prod as direct tools**; the planner routing to them shipped in
-  [travel#62](https://github.com/noetl/travel/pull/62) (commit
-  `8cdbd8f`) and is **accepted by the Rust runtime** (registered on
-  kind, v12) with routing/parse/widget logic validated locally. The
-  **prod catalog re-register + planner-routed live verification are
-  still pending** (prod stays on planner v47 until then; no v48 has
-  been registered).
+- **Activities + transfers** — planner routing **shipped in
+  [travel#62](https://github.com/noetl/travel/pull/62)** (commit
+  `8cdbd8f`) and **accepted by the Rust runtime** (registered on
+  kind, v12); routing/parse/widget logic validated locally (contract
+  smoke + ajv). Both MCP tools independently return real data on prod
+  as direct tools. A prod planner re-register to **v48** with live
+  verification is **reported in
+  [noetl/ai-meta#137](https://github.com/noetl/ai-meta/issues/137)
+  but not re-confirmed in this session** — treat the prod planner-route
+  status as unverified here until someone with prod access checks the
+  live catalog version.
 - **Flights (Duffel)** — **verified live on prod** (2026-06-26).
   `mcp/duffel.search_offers` JFK→CDG returned **HTTP 201 + 10 real
   Duffel test offers** (USD, e.g. \$231.58). The earlier `401
@@ -303,9 +306,11 @@ for the full transport description.
 This playbook was authored against the retired Python runtime. The
 production Rust runtime parses it against a strict typed schema, and
 three Python-era traits had to be reconciled — all three are now
-fixed and the planner runs end-to-end on prod (v47; the
+fixed and the planner runs end-to-end on prod; the
 activities/transfers wiring in travel#62 registers cleanly on the
-Rust runtime but its prod re-register is still pending). The general
+Rust runtime (kind v12). Its prod planner re-register (reported as
+v48 in noetl/ai-meta#137) is not re-confirmed in this session. The
+general
 catalogue is on the
 [Python → Rust migration](python-to-rust-migration) page; the
 playbook-specific status:
