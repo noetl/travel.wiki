@@ -310,6 +310,43 @@ The widget contract — schemas under
 `playbooks/widget-contract/*.schema.json` and React renderers
 under `src/components/widgets/` — stays the same.
 
+## MCP provider credential resolution
+
+Each external-API MCP provider playbook needs an API token. On the
+prod **Rust** runtime the working mechanism is an **in-python
+Workload-Identity read of GCP Secret Manager**, done inside the
+provider's `tool: python` step:
+
+1. Mint an OAuth2 access token from the GKE metadata server
+   (`GET http://metadata.google.internal/.../service-accounts/default/token`
+   with `Metadata-Flavor: Google`) — stdlib `urllib`, no `google-auth`
+   library.
+2. Read the GSM secret via the Secret Manager REST API with that token.
+3. Base64-decode the payload, then extract the field the playbook needs.
+
+The worker pod's GSA
+`noetl-worker-mcp@noetl-demo-19700101.iam.gserviceaccount.com` holds
+`roles/secretmanager.secretAccessor` on each provider secret.
+
+| Provider | MCP playbook | GSM secret | Field extracted |
+|---|---|---|---|
+| Flights (Duffel) | `automation/agents/mcp/duffel.yaml` | `duffel-api-test` | `.data.token` (full credential file) → `Authorization: Bearer` |
+| Hotels (HotelBeds) | `automation/agents/mcp/hotelbeds.yaml` | `hotelbeds-hotels-test` | `apikey` + `secret` → SHA256 `X-Signature` |
+| Activities (HotelBeds) | `automation/agents/mcp/hotelbeds-activities.yaml` | `hotelbeds-activities-test` | `apikey` + `secret` |
+| Transfers (HotelBeds) | `automation/agents/mcp/hotelbeds-transfers.yaml` | `hotelbeds-transfers-test` | `apikey` + `secret` |
+| Places (Google) | `automation/agents/mcp/google-places.yaml` | (metadata-minted OIDC bearer) | searchText OAuth bearer |
+
+All five use the same library-free metadata-token + Secret Manager REST
+pattern (noetl/ai-meta#137). `mcp/duffel` was migrated to it on
+2026-06-25; before that it tried a keychain *wallet* entry
+(`kind: secrets` / `provider: gcp`, read via
+`{{ keychain.duffel_token.token }}`), which **does not resolve on the
+Rust runtime** — the template namespace renders empty, so the bearer
+was blank and Duffel returned `401 invalid_authorization_header`. The
+keychain wallet-shape gap is tracked as **noetl/ai-meta#151**
+(`mcp/amadeus` still carries the broken shape but is removed from the
+planner — `flight_provider: duffel`).
+
 ## Operator diagnostics
 
 ### Symptom → root cause
@@ -321,6 +358,7 @@ under `src/components/widgets/` — stays the same.
 | Read playbook returns empty list when calendar should have entries | Wrong `collection_path` resolution — check whether the SPA is calling with `user_uid` or `thread_path` | `query_calendar_events` step in `catalog/calendar/list.yaml`; mirrors the path logic in `itinerary-planner.yaml` lines ~1067-1069 |
 | Firestore write returns 401 / 403 | firestore_mcp credentials not registered, or the right credential not bound | `noetl get credential <name> --include-data` against gke-prod; check the keychain block on the `firestore_mcp.yaml` agent playbook |
 | firestore_mcp dispatch never fires | Orchestrator's preceding step failed without short-circuiting; or the `next:` arc didn't route correctly | Walk the execution events for the parent orchestrator exec_id; `step.exit` events show which step ran last |
+| Duffel flights return `401 invalid_authorization_header` (empty bearer) | Provider playbook used the keychain `kind: secrets`/`provider: gcp` wallet shape (`{{ keychain.*.token }}`), which renders empty on the Rust runtime (noetl/ai-meta#151) | Confirm `mcp/duffel` resolves the bearer via the in-python WI/GSM read (the `_secret_bearer` step), not a `keychain:` block; check the GSA has `secretmanager.secretAccessor` on `duffel-api-test` |
 
 ### Useful queries
 
