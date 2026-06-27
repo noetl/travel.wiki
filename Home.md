@@ -58,6 +58,8 @@ the widget contract.
 | [Playbook: calendar/list](playbook-calendar-list) | Read playbook for the calendar widget. Called by the SPA on mount and on `calendar.event.touched` signals. |
 | [Python → Rust migration](python-to-rust-migration) | Playbook authoring gotchas migrating from the retired Python runtime to the Rust runtime: tool-definition shapes, the `start` step, `json:`/`input:` rules, step-result accessor paths, and the `playbook`-tool async-result caveat. |
 | [Travel-domain SLM](travel-slm) | Initiative (Phase 0 / RFC): replace the two OpenAI passes in the planner with a local fine-tuned small model behind a flag. The exact I/O contract, model/serving approach, dataset + eval + rollout plan. |
+| [Travel SLM journey](Travel-SLM-Journey) | Track record: chronology + decisions. The deterministic floor, the teacher-ceiling finding (constrained decoding beats scale), the Phase-1 dataset, the first real Apple-Silicon LoRA, and the honest "not yet Muno-ready" verdict. |
+| [Training the Travel SLM](Training-the-Travel-SLM) | Reproducible engineer guide: build the dataset, train locally on Apple Silicon (MLX) or on a GKE GPU pool, eval vs the floor, registry lineage, exact commands. |
 
 ### Integration surfaces
 

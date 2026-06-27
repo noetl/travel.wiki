@@ -1,6 +1,21 @@
 # Travel-domain SLM — replace OpenAI in the itinerary-planner
 
-**Status:** Phase 0 (design / RFC). No model trained, no infra stood up, planner unchanged.
+**Status (2026-06-26):** Phases A + B executed. The MLOps pipeline
+(dataset → finetune → eval → package, with G3 registry lineage) is
+**validated end-to-end**, and the **first real fine-tune** (Apple-Silicon
+MLX, Qwen2.5-1.5B LoRA) trains and holds 100% schema validity — but does
+**not yet beat the deterministic floor** on per-field accuracy (root cause:
+58 training examples). The planner is unchanged; nothing shipped to prod.
+
+> **Two companion pages now carry the live detail:**
+> - **[Travel SLM journey](Travel-SLM-Journey)** — the track record:
+>   chronology, the teacher-ceiling finding, the dataset, the local LoRA
+>   run, the honest verdict, and what's next.
+> - **[Training the Travel SLM](Training-the-Travel-SLM)** — the
+>   reproducible engineer guide: dataset build, local MLX + GKE GPU
+>   training paths, eval, registry lineage, exact commands.
+>
+> This page below is the original Phase-0 design summary, kept for context.
 
 This page tracks the initiative to replace the two OpenAI calls in the
 Muno itinerary-planner with a **local, travel-domain Small Language

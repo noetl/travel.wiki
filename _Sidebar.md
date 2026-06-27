@@ -11,6 +11,8 @@
 - [Playbook: calendar/list](playbook-calendar-list)
 - [Python → Rust migration](python-to-rust-migration)
 - [Travel-domain SLM](travel-slm)
+- [Travel SLM journey](Travel-SLM-Journey)
+- [Training the Travel SLM](Training-the-Travel-SLM)
 
 **Integration**
 
