@@ -299,6 +299,40 @@ worker WI, not locally).  Full write-ups:
 ·
 [v3](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v3/RESULTS.md).
 
+## v4 — render iteration (negative result; v3 stays best)
+
+v4 attacked `widget_type_match` 0.79 with two levers and **did not clear the
+gate**; v3 remains the best model.  The value is three concrete findings that
+constrain the next iteration (full write-up:
+[v4](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v4/RESULTS.md)):
+
+1. **Aggressive render over-sampling regresses EXTRACT.**  v4 boosted
+   flight/hotel/summary 1.7–1.8× while the funnel-start slices stayed flat;
+   the longer render completions dominate the `--mask-prompt` loss, starving
+   extract → the model hallucinated regions on collect_missing turns
+   (`slot_update_match` 0.94 → 0.31).
+2. **Envelope-keys-first render serialization destabilises free-running
+   generation.**  Serializing render completions widget_type-first (to match a
+   `force_json_field_order` render constraint) collapsed greedy decode into
+   gibberish on TWO runs while val loss stayed low.  Reverting to the proven
+   `sort_keys=True` restored clean generation (v4b: extract recovered, tool
+   0.95 / slot 0.98).
+3. **The payload-complete render constraint is blocked on the deep list
+   widgets.**  lm-format-enforcer's `force_json_field_order` doesn't compose
+   with `anyOf` (needed for multiple widget types), so `flight_list` /
+   `hotel_list` truncate before closing → enabling the render constraint
+   *crashed* `widget_type_match` to 0.30.  It's a clean win only on the shallow
+   widgets (summary pair, order_confirmation, the collect_missing inputs);
+   stays opt-in / OFF.
+
+v4b (balanced data, reverted serialization, registry model v6) lands
+`widget_type` 0.768 ≈ v3 0.792 with slightly worse routing (`render_intent`
+0.84) — no net improvement.  **Next lever:** a per-type *single*-schema (no
+anyOf) render constraint keyed off the chosen `render_intent`, so
+`force_json_field_order` works and the deep list payloads complete; plus
+routing data for the show_flights↔show_hotels boundary.  Local-only; no
+prod/GPU/flag/IAM touch.
+
 ## Timeline of decisions and PRs
 
 | When | What | Where |
@@ -311,7 +345,8 @@ worker WI, not locally).  Full write-ups:
 | Phase B | finetune + eval(SLM) + package playbooks + libs | [ops#219](https://github.com/noetl/ops/pull/219) (merged) |
 | Phase B | `mode=mlx` real LoRA on Apple Silicon + first (v1) results | [ops#220](https://github.com/noetl/ops/pull/220) (open) |
 | Phase B | v2 data scaling (701 turns) + render `tool_summary` conditioning | [ops#220](https://github.com/noetl/ops/pull/220) (open) |
-| Phase B | v3 targeted data (950 turns) + logit-level constrained decode | [ops#220](https://github.com/noetl/ops/pull/220) (open) |
+| Phase B | v3 targeted data (950 turns) + logit-level constrained decode | [ops#220](https://github.com/noetl/ops/pull/220) (merged) |
+| Phase B | v4 render iteration — payload-complete render constraint + v4/v4b data (negative result; 3 findings) | ops/travel `kadyapam/slm-v4-render-iteration` |
 
 ## Related
 
