@@ -261,6 +261,44 @@ In priority order (from `RESULTS.md` §"What a next iteration needs"):
 4. **Teacher-augmented + curriculum** training once (1)–(3) land, and a
    larger candidate (e.g. **qwen2.5-3B**) if 1.5B plateaus below the gate.
 
+## v2 + v3 results — the data + decode levers landed
+
+The next-iteration list above was executed on the local Apple-Silicon
+`mode=mlx` path.  Every match field climbed while schema validity stayed
+pinned at 100%:
+
+| field | v1 (45 turns) | v2 (701 turns) | v3 (950 turns + constrained decode) | gate |
+| :-- | --: | --: | --: | --: |
+| tool_match | 0.5625 | 0.8017 | **0.9444** | 0.98 |
+| render_intent_match | 0.5625 | 0.8595 | **0.9236** | 0.98 |
+| widget_type_match | 0.3750 | 0.6529 | **0.7917** | 0.98 |
+| arg_fidelity | 0.5625 | 0.7934 | **0.9444** | 0.95 |
+| slot_update_match | 0.6250 | 0.9091 | **0.9375** | 0.95 |
+| schema validity (widget/extract) | 1.0 | 1.0 | **1.0** | 1.0 ✅ |
+
+- **v2 — data scaling.** A 701-turn oracle-routed synthetic corpus
+  (leak-free disjoint train/eval) + render conditioning on the
+  `tool_summary` the oracle sees.  Lifted every field +0.23–0.30;
+  widget_type nearly doubled.
+- **v3 — targeted data + grammar-constrained decode.** Over-sampled the
+  v2-weak `show_places` slice + contrast neighbours + the multi-widget
+  `summary` sequence, plus **true logit-level constrained decoding** on the
+  extract pass (lm-format-enforcer, `lib/slm_constrain.py`).  An A/B isolates
+  the levers: the **data lever** is the big mover (`show_places` 3/14 →
+  **27/27** correct tool), the **decode lever** *guarantees* 100% extract
+  validity + a small tool_match bump but adds no semantic gain.
+- **3B probe aborted** — capacity was not the bottleneck (the v3 1.5B result
+  confirmed data/decode were).
+
+**Verdict: not yet Muno-ready by the strict gate** — `widget_type_match`
+0.79 (render generation for data-bearing widgets) is the ~0.19-short blocker;
+the other four match fields are within ~0.006–0.057 of target.  Teacher spend
+stayed **$0** (the constrained Gemini teacher only runs on the in-cluster
+worker WI, not locally).  Full write-ups:
+[v2](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v2/RESULTS.md)
+·
+[v3](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v3/RESULTS.md).
+
 ## Timeline of decisions and PRs
 
 | When | What | Where |
@@ -271,7 +309,9 @@ In priority order (from `RESULTS.md` §"What a next iteration needs"):
 | Phase A | Point teacher at `vertex_gemini` (WI token, OpenAI dropped) | [travel#75](https://github.com/noetl/travel/pull/75) (merged) |
 | Foundation | G3 registry surface for the SLM template pack | [ops#217](https://github.com/noetl/ops/pull/217) (merged) |
 | Phase B | finetune + eval(SLM) + package playbooks + libs | [ops#219](https://github.com/noetl/ops/pull/219) (merged) |
-| Phase B | `mode=mlx` real LoRA on Apple Silicon + first results | [ops#220](https://github.com/noetl/ops/pull/220) (open) |
+| Phase B | `mode=mlx` real LoRA on Apple Silicon + first (v1) results | [ops#220](https://github.com/noetl/ops/pull/220) (open) |
+| Phase B | v2 data scaling (701 turns) + render `tool_summary` conditioning | [ops#220](https://github.com/noetl/ops/pull/220) (open) |
+| Phase B | v3 targeted data (950 turns) + logit-level constrained decode | [ops#220](https://github.com/noetl/ops/pull/220) (open) |
 
 ## Related
 
@@ -280,5 +320,6 @@ In priority order (from `RESULTS.md` §"What a next iteration needs"):
 - [Playbook: itinerary-planner](playbook-itinerary-planner) — the consuming playbook.
 - [Widget contract](widget-contract) — the render-output schema the SLM must satisfy.
 - [Python → Rust migration](python-to-rust-migration) — the runtime the SLM serves into.
-- Model card: [`examples/travel-mlx-v1/MODEL_CARD.md`](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v1/MODEL_CARD.md)
+- Model cards: [v1](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v1/MODEL_CARD.md) · [v3](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v3/MODEL_CARD.md)
+- Results: [v2](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v2/RESULTS.md) · [v3](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v3/RESULTS.md)
 - Template pack README: [`automation/mlops/slm/README.md`](https://github.com/noetl/ops/blob/main/automation/mlops/slm/README.md)

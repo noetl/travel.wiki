@@ -392,22 +392,53 @@ LIB=repos/ops/automation/mlops/slm/lib
   --model-ref latest --eval-ref latest --tenant muno --project travel
 ```
 
-## 8. Next iteration — where to put the effort
+## 8. Iterations v2 + v3 — levers landed, and what's left
 
-The reference run is data-bound, not architecture-bound. Highest-leverage
-work, in order:
+The v1 reference run was data-bound, not architecture-bound. Two iterations
+executed the levers below; full numbers in
+[Travel SLM journey](Travel-SLM-Journey) and the
+[v2](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v2/RESULTS.md)
+/
+[v3](https://github.com/noetl/ops/blob/main/automation/mlops/slm/examples/travel-mlx-v3/RESULTS.md)
+RESULTS.
 
-1. **Event-log replay → ~1000 turns.** The config's `event_log_replay`
-   block is already `status: enabled` (`cap_turns: 1000`, reads real Muno
-   planner `extract_turn` results via the server API, PII-redacted). Wiring
-   that into the train set is the single biggest lever.
-2. **Richer render conditioning** — feed the render pass the `tool_summary`
-   / slot context the oracle sees, so it emits the right widget on
-   data-bearing turns (fixes the weak `widget_type_match`).
-3. **True grammar-constrained generation at decode** (logit masking /
-   outlines over the contract enums) instead of only post-hoc repair.
-4. **Larger candidate** (qwen2.5-3B) only if 1.5B plateaus below the gate
-   after (1)–(3).
+**Done:**
+
+1. ✅ **More data (synthetic, oracle-routed).** `gen_synthetic_corpus.py`
+   crafts `(event, slot_state)` inputs that route the oracle into every
+   reachable branch; v2 = 701 turns, v3 = 950 turns, leak-free disjoint
+   train/eval, 100% schema-valid.  (Event-log replay is still wired as a
+   future source; the synthetic corpus was the faster lever to scale first.)
+2. ✅ **Richer render conditioning** — the render pass now conditions on the
+   `tool_summary` the oracle's `render` fn sees (persisted per record by
+   `dataset_build`, threaded through `build_render_prompt` + eval).
+   widget_type_match 0.38 → 0.65 (v2) → 0.79 (v3).
+3. ✅ **True grammar-constrained decoding** — `lib/slm_constrain.py` wraps
+   lm-format-enforcer in an mlx logits processor; the extract pass can only
+   emit schema-valid tokens (tool + render_intent enums) at generation.
+   Run it with `slm_eval.py --constrained-decode`.  It *guarantees* 100%
+   extract validity + a small tool_match bump; render constraint is OFF by
+   default (a generic payload schema makes it drop widgets — see the v3
+   RESULTS).
+4. ⏹ **Larger candidate (qwen2.5-3B)** — probed and **aborted**: capacity was
+   not the bottleneck.  The alias + `--base-model qwen2.5-3b-instruct` path is
+   wired if a future iteration wants it.
+
+**What's left (v3 verdict: not yet Muno-ready; `widget_type_match` 0.79 is
+the blocker):**
+
+1. **Render generation for data-bearing widgets** — either a payload-complete
+   per-widget-type schema fed to the constrained decoder (enforce widget_type
+   *and* its required payload fields together), or more targeted render
+   training on `flight_list` + the two-widget `summary` sequence.
+2. **`show_flights` routing** (15/21) — more contrast data at the
+   places-seen → flights boundary.
+3. A bounded **on-cluster teacher diversity pass** (teacher only runs on the
+   in-cluster worker WI; $0 spent locally so far).
+
+> ⚠️ **Memory note (Apple Silicon, 32 GB):** train **batch-1**.  batch-4 at
+> seq-2304 over-commits unified memory and swap-thrashes to a near-halt; v2/v3
+> peak at ~12.6 GB with batch-1.
 
 ## Related
 
