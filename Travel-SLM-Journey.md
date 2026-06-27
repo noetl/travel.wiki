@@ -333,6 +333,48 @@ anyOf) render constraint keyed off the chosen `render_intent`, so
 routing data for the show_flights↔show_hotels boundary.  Local-only; no
 prod/GPU/flag/IAM touch.
 
+## Next: shadow rollout + data flywheel (design)
+
+The v1→v4 plateau has one root cause: **we trained on a synthetic seed corpus**
+(45→950 hand-built turns), not real traffic. The
+[Travel SLM shadow-rollout RFC](https://github.com/noetl/travel/blob/main/docs/rfc/travel-slm-shadow-rollout.md)
+(design only — no code, no infra, no prod change) lays out how to fix that by
+putting v3 to work in **shadow mode**.
+
+A correction the RFC pins down by reading the planner source: the two passes
+**do not call OpenAI today** — `extract_turn` and `render_widget_chat` run the
+deterministic heuristic oracle (the `gpt-4o` workload fields are vestigial;
+`llm_contract.fallback_used: true`). The oracle is also the labeler, so the
+"live path" and the "oracle floor" are the same measurement — and the oracle is
+brittle (8 hardcoded cities), which is precisely where real traffic exposes the
+high-value training turns the synthetic corpus never had.
+
+The plan, in five parts:
+
+1. **Shadow architecture** — a non-blocking side branch (`shadow_slm_extract` /
+   `shadow_slm_render` → `log_shadow_comparison`) runs v3 in parallel with the
+   oracle and logs both outputs. It never feeds `render_widget_chat`, so the
+   served turn is provably unchanged. Default-OFF workload flag
+   (`slm_shadow.enabled`). The comparison engine already exists — `slm_eval.py`
+   computes per-field agreement + schema validity + latency.
+2. **Promotion gate** — per-pass, per-widget-class: schema validity 100%, tool /
+   render_intent ≥ 0.98, arg/slot ≥ 0.97, `widget_type` ≥ 0.98 *for the class*,
+   latency p95 + cost budgets, ≥ N real turns over ≥ 2 weeks. Hard fallback:
+   any invalid / low-confidence / timed-out SLM output yields to the oracle.
+3. **Data flywheel** — shadow logs + `slm_replay.py` (event-log ingest, PII
+   redaction) → `dataset_build` re-labels with the constrained Vertex-Gemini
+   teacher → next training iteration trains on **real** turns. The mechanism is
+   already built; this is wiring, not invention.
+4. **Serving options** — (A) local MLX endpoint for a tiny pilot (zero infra);
+   (B) CPU in-cluster service behind `mcp/travel-slm` (realistic prod);
+   (C) GPU-backed vLLM/TGI on GKE (scale). Each carries an explicit
+   operator infra/IAM/flag checklist — nothing is provisioned by the RFC.
+5. **Honest assessment** — v3 is right on 4/5 fields + 100% valid but short of
+   the `widget_type` gate on the data-bearing list widgets (`flight_list` /
+   `hotel_list`). Promotion is safe first for extract-side routing + shallow
+   widgets; list-widget render stays on the oracle until a flywheel-fed retrain
+   clears the gate. Reversible at every rung via one flag flip.
+
 ## Timeline of decisions and PRs
 
 | When | What | Where |
@@ -347,11 +389,13 @@ prod/GPU/flag/IAM touch.
 | Phase B | v2 data scaling (701 turns) + render `tool_summary` conditioning | [ops#220](https://github.com/noetl/ops/pull/220) (open) |
 | Phase B | v3 targeted data (950 turns) + logit-level constrained decode | [ops#220](https://github.com/noetl/ops/pull/220) (merged) |
 | Phase B | v4 render iteration — payload-complete render constraint + v4/v4b data (negative result; 3 findings) | ops/travel `kadyapam/slm-v4-render-iteration` |
+| Shadow (design) | Shadow rollout + data-flywheel RFC (put v3 to work non-serving; real corpus from prod) | [travel#67](https://github.com/noetl/travel/issues/67), RFC `docs/rfc/travel-slm-shadow-rollout.md` |
 
 ## Related
 
 - [Training the Travel SLM](Training-the-Travel-SLM) — the reproducible how-to.
 - [Travel-domain SLM](travel-slm) — the design-stage RFC summary.
+- [Travel SLM shadow-rollout RFC](https://github.com/noetl/travel/blob/main/docs/rfc/travel-slm-shadow-rollout.md) — shadow mode, promotion gate, data flywheel, serving options.
 - [Playbook: itinerary-planner](playbook-itinerary-planner) — the consuming playbook.
 - [Widget contract](widget-contract) — the render-output schema the SLM must satisfy.
 - [Python → Rust migration](python-to-rust-migration) — the runtime the SLM serves into.
