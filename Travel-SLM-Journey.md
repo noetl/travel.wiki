@@ -24,17 +24,97 @@ and the design-stage [Travel-domain SLM](travel-slm) page.
 | Muno-ready (can replace the OpenAI/Gemini path) | **No** — blocked on training data volume (58 examples) |
 | Next lever | event-log replay to ~1000 turns, richer render conditioning, true grammar-constrained decode |
 
-Nothing here touched prod. The planner still runs the OpenAI/deterministic
+Nothing here touched prod. The planner still runs the deterministic
 path; no GKE, IAM, secret, or flag change shipped.
+
+## What prod actually runs (2026-06-28 investigation)
+
+Two earlier sessions disagreed about whether the live planner calls
+gpt-4o. Settled here, read-only, against prod
+(`gke_noetl-demo-19700101`):
+
+**The user-facing planner is 100% deterministic. It never calls
+OpenAI, Vertex, or any LLM. The `gpt-4o` / `gpt-4o-mini` fields are
+vestigial.**
+
+Evidence, from the registered playbook
+[`playbooks/itinerary-planner.yaml`](https://github.com/noetl/travel/blob/main/playbooks/itinerary-planner.yaml)
+(prod catalog v51 `657533161378677602` and v53 `658884549467702124`):
+
+- `extract_turn` (step at line ~180) and `render_widget_chat` (line
+  ~1452) are both `tool.kind: python` with an inline `code:` block.
+  Grepping those two code blocks for `requests` / `urllib` / `http` /
+  `openai` / `anthropic` / `completion` / `chat.` / `api_key` returns
+  **zero** network or LLM calls. Every tool decision comes from the
+  `if/elif` regex + dict logic (`_city_hint`, `_resolve_place`,
+  `tool_requests.append(...)`).
+- The only tool kinds in the whole playbook are `python` (compute) and
+  `playbook` (MCP dispatch to duffel / hotelbeds / google-places /
+  firestore). There is no `kind: openai`, `kind: http`, or LLM step
+  anywhere.
+- `llm_contract.fallback_used: true` (line ~751) is a **hardcoded
+  literal**, set unconditionally. It does not mean "called the LLM and
+  fell back" — it means the deterministic path served the turn. The
+  oracle always serves; there is no LLM call to fall back from. The
+  `provider: openai` / `model: gpt-4o` siblings are static metadata
+  attached to the oracle's output event.
+- The keychain still resolves `openai_token` (a GCS secret read), and
+  the resolved `openai_api_key` is passed into `extract_turn`'s inputs —
+  but the code never reads it. Resolving the secret is not calling
+  OpenAI.
+
+Real prod execution `329443046267559936` ("Plan a weekend in Rome",
+2026-06-28T02:09, catalog v53, COMPLETED) confirms it three ways:
+
+1. **Latency.** `extract_turn` ran in **68 ms** (command.started
+   02:09:26.296 → call.done 02:09:26.365); `render_widget_chat` in
+   **62 ms**. A real gpt-4o JSON-mode round-trip is 1–5+ seconds. 68 ms
+   is local Python.
+2. **The recorded contract.** `extract_turn`'s result carries
+   `"llm_contract": {"fallback_used": true, "model": "gpt-4o", ...}` —
+   the hardcoded blob, not a call record.
+3. **The oracle's blind spot.** The turn returned
+   `render_intent: {"kind":"collect_missing","missing":["region","dates","party"]}`.
+   The oracle's `_city_hint` map has no `"rome"` entry (only miami /
+   paris / boston / nyc / london / sf / la), so it could not resolve
+   Rome and asked for the region. A real gpt-4o call would have
+   extracted Rome trivially. The oracle's failure to recognize Rome
+   *is* the proof that the oracle — not an LLM — served the turn.
+
+### Reconciling the "real gpt-4o dispatch" observation
+
+The "turn shadow on in prod" session reported the live side making
+"real gpt-4o dispatches." That was a misread. In the shadow step
+(`shadow_slm_compare`, line ~2113) the **live** inputs are
+`extract_turn.json_str`, `render_widget_chat.widgets`, and
+`render_widget_chat.bot_message` — the oracle's own output. The only
+network call in that step (`urllib.request`) goes to the SLM
+`endpoint`, never to OpenAI. The session most likely read the static
+`model: gpt-4o` in the `llm_contract` event, the GCS secret resolution
+in logs, or the genuine MCP tool dispatches (duffel / google-places —
+which *are* real external calls, just not OpenAI) as an OpenAI call.
+
+### Implication for the SLM
+
+The SLM's real comparison target is the **deterministic oracle**, not
+gpt-4o — there is no gpt-4o in the live path to replace. The eval
+already scores per-field exact match against the oracle, so the
+measurement is pointed at the right baseline. The "replace the OpenAI
+path" framing below is aspirational (the contract the planner was
+*designed* around); the wired prod behavior is the oracle.
 
 ## Why a domain SLM
 
-The Muno itinerary-planner is built around **two LLM calls**:
+The Muno itinerary-planner was **designed** around two LLM passes
+(below). In the wired prod playbook those passes run as the
+deterministic oracle, not gpt-4o (see the investigation above) — so
+the SLM specializes the same two contracts and is measured against the
+oracle floor.
 
-| Pass | Model today | In → Out |
-| :-- | :-- | :-- |
-| `extract_turn` | `gpt-4o`, JSON mode, temp 0 | (user event, slot_state, thread) → `{slot_updates, tool_requests, render_intent}` |
-| `render_widget_chat` | `gpt-4o-mini` | (slot_state, extraction, tool_summary, render_intent) → `{bot_message, widgets[]}` |
+| Pass | Designed model | Wired in prod | In → Out |
+| :-- | :-- | :-- | :-- |
+| `extract_turn` | `gpt-4o`, JSON mode, temp 0 | deterministic oracle (`fallback_used: true`) | (user event, slot_state, thread) → `{slot_updates, tool_requests, render_intent}` |
+| `render_widget_chat` | `gpt-4o-mini` | deterministic oracle | (slot_state, extraction, tool_summary, render_intent) → `{bot_message, widgets[]}` |
 
 A fine-tuned, in-cluster SLM replaces those two passes to **cut cost**,
 **remove the external dependency and its secret from the critical path**,
