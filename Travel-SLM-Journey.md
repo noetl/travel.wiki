@@ -455,6 +455,80 @@ The plan, in five parts:
    widgets; list-widget render stays on the oracle until a flywheel-fed retrain
    clears the gate. Reversible at every rung via one flag flip.
 
+## The continuous-improvement loop — operationalizing the flywheel
+
+The flywheel pieces above (shadow capture, `slm_replay --shadow`,
+`dataset_build`, `finetune`, `eval`, `package`, the G3 registry) were each
+built and proven, but a human still had to run them in order and eyeball
+whether a new model was worth promoting. The continuous-improvement loop is
+the orchestration that ties them into ONE gated NoETL playbook whose job is
+"keep the domain SLM constantly improved" with no human in the inner loop.
+
+- **Playbook**: [`automation/mlops/slm/improve.yaml`](https://github.com/noetl/ops/blob/main/automation/mlops/slm/improve.yaml)
+- **Engine**: [`lib/slm_improve.py`](https://github.com/noetl/ops/blob/main/automation/mlops/slm/lib/slm_improve.py)
+- **Assertion harness**: [`lib/slm_improve_smoke.py`](https://github.com/noetl/ops/blob/main/automation/mlops/slm/lib/slm_improve_smoke.py)
+
+It is generic — every knob comes from the org `slm.config.yaml` `improvement`
+block, so any domain runs the identical loop by pointing `config` at its own
+file. Five stages run as five NoETL steps sharing one `run_dir`, with two
+gates:
+
+1. **HARVEST** — ingest NEW shadow records since the last run
+   (`slm_replay --shadow`, read-only event-log) + an optional oracle-labeled
+   synthetic top-up for thin slices → assemble + **register a candidate
+   dataset** in G3 (leak-free split, 100% schema validity). `new_real_turns`
+   counts only the real-traffic delta.
+2. **THRESHOLD GATE** — proceed to train only when the candidate carries
+   ≥ `min_new_real_turns` NEW real turns (travel: 200) **or** the scheduled
+   cadence elapsed; otherwise the loop no-ops and reports "insufficient new
+   data". This is what stops pointless retrains on quiet weeks.
+3. **TRAIN** — finetune a candidate on the new dataset with the validated
+   recipe (qwen2.5-1.5B single multitask LoRA, balanced extract distribution,
+   **no envelope-first render serialization** — the v4 negative-result
+   learnings) → **register a G3 model** (lineage → dataset). `mode=mlx` real
+   local LoRA / `mode=container` GPU Job / `mode=stub` for CI.
+4. **EVAL + PROMOTION GATE** — eval the candidate under constrained decoding
+   on the holdout (schema validity + per-field match vs the oracle floor **and
+   vs the current champion**). Promote to champion **only if it regresses no
+   field vs the champion AND meets every configured per-field threshold**;
+   otherwise keep the champion and record the candidate rejected with the
+   per-field reason. Promotion registers a G3 `release` — the new champion
+   marker; lineage → [model, eval].
+5. **REPORT** — emit `run_summary.json`: dataset delta, the candidate-vs-
+   champion per-field table, the promote/reject decision + reason, and every
+   lineage URN.
+
+The **champion** is the latest G3 `release` for `<domain>_slm_multitask`. On
+the first loop run, before any loop-registered release exists, the gate
+bootstraps the champion from `improvement.champion` in the config — travel's
+**v3** (the constrained-decode winner). So the loop will not promote a
+regression: a candidate that loses to v3 on any field, or misses a threshold,
+is rejected and v3 stays serving.
+
+### How to run it
+
+```bash
+# offline / kind validation (file-backed registry, stub backend, no server):
+NOETL_REGISTRY_BACKEND=local NOETL_REGISTRY_LOCAL_DIR=/tmp/slm_reg \
+noetl exec automation/mlops/slm/improve.yaml -r local \
+  --set config=<abs path>/travel/automation/mlops/slm/travel/slm.config.yaml \
+  --set shadow_corpus=<harvested slm_replay --shadow corpus> \
+  --set base_corpus=<seed corpus> \
+  --set champion_eval_ref=registry://muno/travel/eval/travel_slm_multitask/3
+
+# reproducible assertion harness (asserts every loop invariant):
+NOETL_REGISTRY_BACKEND=local python3 lib/slm_improve_smoke.py --config <slm.config.yaml>
+```
+
+### Scheduling (operator-gated — not scheduled on prod)
+
+The playbook is written to run on a cadence (the config
+`improvement.schedule` cron) or on a data-threshold trigger; an operator wires
+the trigger — see the `§ SCHEDULE / TRIGGER HOOK` block at the bottom of
+`improve.yaml`. The threshold gate makes a cadence run cheap when no new
+traffic arrived: it harvests, sees < N new turns, and no-ops before training.
+Nothing is scheduled on prod by this work.
+
 ## Timeline of decisions and PRs
 
 | When | What | Where |
@@ -470,6 +544,7 @@ The plan, in five parts:
 | Phase B | v3 targeted data (950 turns) + logit-level constrained decode | [ops#220](https://github.com/noetl/ops/pull/220) (merged) |
 | Phase B | v4 render iteration — payload-complete render constraint + v4/v4b data (negative result; 3 findings) | ops/travel `kadyapam/slm-v4-render-iteration` |
 | Shadow (design) | Shadow rollout + data-flywheel RFC (put v3 to work non-serving; real corpus from prod) | [travel#67](https://github.com/noetl/travel/issues/67), RFC `docs/rfc/travel-slm-shadow-rollout.md` |
+| Loop | Continuous-improvement loop — harvest → threshold gate → train → eval + promotion gate → report; generic, config-driven; kind-validated (v3 kept as champion) | ops/travel `kadyapam/slm-improve-loop`, [ai-meta#150](https://github.com/noetl/ai-meta/issues/150) |
 
 ## Related
 
