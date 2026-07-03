@@ -214,6 +214,31 @@ Transfers take the destination's GPS `to_code` as
 `latitude,longitude` (e.g. CDG → `48.8566,2.3522`); the ATLAS
 zone-code path 400s for Paris, so the planner passes coordinates.
 
+### Hotel photos, real summary, and total rollup (planner v64)
+
+Three planner refinements landed on `main` 2026-07-03 (source
+squash [noetl/travel#95](https://github.com/noetl/travel/pull/95),
+folding #88/#89/#93; live on prod via catalog registration —
+planner **v64**, tracks
+[noetl/ai-meta#175](https://github.com/noetl/ai-meta/issues/175) /
+[#174](https://github.com/noetl/ai-meta/issues/174)):
+
+- **Hotel photos on the card.** `search_hotels` now returns each
+  hotel's `photos` (the HotelBeds MCP sources them from the Content
+  API — see the
+  [ops wiki HotelBeds MCP page](https://github.com/noetl/ops/wiki/agents-mcp-hotelbeds)).
+  `_hotel_card` maps `photos` straight onto the widget card; the SPA
+  `PhotoStrip` already renders `photos[0]` with an onError
+  placeholder, so **no frontend change** was required.
+- **Real itinerary summary.** The summary is assembled from the
+  actually-booked flight + hotel (PNR / booking reference), not a
+  placeholder.
+- **Total rollup.** `_summary_components()` gates on a *confirmed*
+  order: not-confirmed shows the picked-offer price + "selected";
+  confirmed shows the order total + PNR and marks "(booked)". The
+  same guard mirrors to hotels — fixes the earlier `$0 total +
+  "(booked)"` on an un-booked offer.
+
 ### Slot state as projection
 
 The playbook builds slot state by replaying the events in the
