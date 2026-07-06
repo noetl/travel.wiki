@@ -238,6 +238,18 @@ planner **v64**, tracks
   confirmed shows the order total + PNR and marks "(booked)". The
   same guard mirrors to hotels — fixes the earlier `$0 total +
   "(booked)"` on an un-booked offer.
+- **Activities and transfers in the review.** The SPA renders
+  `activity_list` / `transfer_list` with supported Add actions. The
+  planner persists only the selected, normalised card
+  (`picked_activity` / `picked_transfer`) rather than the full provider
+  result set, preserving the slot-size fix above while letting the
+  final `itinerary_summary` include selected activity and transfer
+  prices in its notes and per-currency rollup.
+- **Schema-safe cached hotel cards.** `itinerary_summary` embeds the
+  selected hotel as a nested `hotel_card`. Cached slot state from older
+  runs can carry `price_per_night` / `location.lat` / `location.lng` as
+  strings, so the summary render path coerces valid numeric strings and
+  drops invalid optional fields before emitting the widget envelope.
 
 ### Slot state as projection
 

@@ -35,7 +35,7 @@ This page applies that principle to one concrete domain SPA.
      │ NATS subscribe           POST /api/internal/callback
      ▼                          ▲
 ┌──────────────────────────────────────────────────┐
-│   NoETL Server (FastAPI)                         │
+│   NoETL Server (Rust, noetl-server-rust)         │
 │                                                  │
 │   - Catalog of playbooks                         │
 │   - Execution dispatcher (NATS publish)          │
@@ -47,7 +47,7 @@ This page applies that principle to one concrete domain SPA.
 │   Worker pool (Kubernetes Deployment)            │
 │                                                  │
 │   - Claims commands, runs one tool per step      │
-│   - Tools: python, postgres, nats, agent, http   │
+│   - Tools: python, postgres, nats, playbook, http │
 │   - Emits events back to noetl-server            │
 │   - Calls nested playbooks for MCP servers       │
 └──────────────────────────────────────────────────┘

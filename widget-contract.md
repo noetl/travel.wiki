@@ -50,7 +50,7 @@ record. The SPA receives it either:
 | Widget type | Component | Used for |
 |---|---|---|
 | `action_chooser` | `ActionChooser.tsx` | Present a small set of next-actions to the user. |
-| `activity_list` | `ActivityList.tsx` *(renderer pending)* | HotelBeds activity availability cards ("things to do"). |
+| `activity_list` | `ActivityList.tsx` | HotelBeds activity availability cards ("things to do"). |
 | `bot_text` / `user_text` | `BotText.tsx` / `UserText.tsx` | Plain conversational text bubbles. |
 | `calendar_view` | `CalendarView.tsx` | Live calendar of trip events, fed by `subscribeToCalendarEvents`. |
 | `clarify_question` | `ClarifyQuestion.tsx` | Ask the user a structured follow-up. |
@@ -58,7 +58,7 @@ record. The SPA receives it either:
 | `error_card` | `ErrorCard.tsx` | Human-readable failure summary. |
 | `filter_panel` | `FilterPanel.tsx` | Faceted filters over a result list. |
 | `flight_card` / `flight_list` | `FlightCard.tsx` / `FlightList.tsx` | Flight offer cards (Duffel/Amadeus). |
-| `hotel_card` / `hotel_list` | `HotelCard.tsx` / `HotelList.tsx` | Hotel cards (Amadeus). |
+| `hotel_card` / `hotel_list` | `HotelCard.tsx` / `HotelList.tsx` | Hotel cards (HotelBeds). |
 | `hotel_compare` | `HotelCompare.tsx` | Side-by-side comparison. |
 | `itinerary_summary` | `ItinerarySummary.tsx` | Final trip-plan summary. |
 | `loading_card` | `LoadingCard.tsx` | "Working on it" state. |
@@ -69,7 +69,7 @@ record. The SPA receives it either:
 | `place_autocomplete_input` | `PlaceAutocompleteInput.tsx` | Google Places autocomplete control. |
 | `place_card` / `place_list` | `PlaceCard.tsx` / `PlaceList.tsx` | Point-of-interest cards. |
 | `property_block` | `PropertyBlock.tsx` | Property detail block in chat. |
-| `transfer_list` | `TransferList.tsx` *(renderer pending)* | HotelBeds airport-transfer availability cards. |
+| `transfer_list` | `TransferList.tsx` | HotelBeds airport-transfer availability cards. |
 | `typing_indicator` | `TypingIndicator.tsx` | Animated typing state. |
 
 Each entry has a `<type>.schema.json` declaring its `data`

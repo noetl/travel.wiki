@@ -15,6 +15,7 @@ server run on GKE.
 | SPA static bundle | Cloudflare Pages | [`dist/`](https://github.com/noetl/travel/tree/main) (Vite build output) |
 | Container image (alt. for self-host) | Docker / OCI | [`Dockerfile`](https://github.com/noetl/travel/blob/main/Dockerfile) + [`nginx.conf`](https://github.com/noetl/travel/blob/main/nginx.conf) |
 | Cloudflare Workers / Pages config | Cloudflare | [`wrangler.toml`](https://github.com/noetl/travel/blob/main/wrangler.toml) |
+| Cloudflare Pages workflow | GitHub Actions | [`.github/workflows/cloudflare-pages.yml`](https://github.com/noetl/travel/blob/main/.github/workflows/cloudflare-pages.yml) |
 | Build script | Local / CI | [`scripts/build_container.sh`](https://github.com/noetl/travel/blob/main/scripts/build_container.sh) |
 
 ## Build
@@ -45,7 +46,7 @@ list is in
 | `VITE_ALLOW_GUEST` | `true` to bypass auth in local dev. Production builds set this `false`. |
 | `VITE_AUTH0_DOMAIN` | Auth0 tenant (e.g. `mestumre-development.us.auth0.com`). |
 | `VITE_AUTH0_CLIENT_ID` | Auth0 SPA client ID (public value). |
-| `VITE_GOOGLE_MAPS_KEY` | Restricted Google Maps embed key. |
+| `VITE_GOOGLE_MAPS_KEY` | Restricted Google Maps embed key fetched by CI from GSM secret `maps-java-script-api` through WIF. |
 
 None of these are secrets. The Auth0 domain and client ID are
 public; the Google Maps key is restricted by referrer; the
@@ -53,15 +54,19 @@ gateway URL is intentionally a public endpoint.
 
 ## Cloudflare Pages deployment
 
-The travel SPA is deployed via Wrangler:
+The travel SPA deploys through the keyed GitHub Actions workflow
+`.github/workflows/cloudflare-pages.yml`. Pull requests run the full
+build/test/smoke sequence and upload `dist/`; pushes to `main` deploy
+that artifact to the Cloudflare Pages project `travel` with Wrangler.
 
-```bash
-npm run deploy:cf
-# expands to: npx wrangler pages deploy dist --project-name travel --branch main
-```
+Production deploys must go through that workflow. Do not run a local
+Wrangler deploy for production: the workflow fetches the restricted
+Google Maps browser key from Google Secret Manager (`maps-java-script-api`)
+through Workload Identity Federation before building. A keyless local
+bundle will load the shell but break map and photo surfaces.
 
-Wrangler picks up `wrangler.toml`. The `main` branch is the
-production deployment; other branches map to preview URLs.
+Wrangler still picks up `wrangler.toml` in the workflow. The `main`
+branch is the production deployment; other branches map to preview URLs.
 
 Cloudflare Pages sits behind Cloudflare DNS for
 `travel.mestumre.dev`. Access protection (Cloudflare Access)

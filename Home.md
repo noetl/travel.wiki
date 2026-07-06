@@ -87,6 +87,6 @@ When in doubt, the source is in the repo:
 
 ## Cross-references
 
-- [noetl wiki](https://github.com/noetl/noetl/wiki) — NoETL Python API and DSL.
+- [noetl wiki](https://github.com/noetl/noetl/wiki) — NoETL platform API, Rust runtime notes, and DSL history.
 - [ops wiki](https://github.com/noetl/ops/wiki) — Kubernetes manifests, Helm chart, GKE install.
 - [noetl/docs](https://github.com/noetl/docs) — design docs and feature specs.
