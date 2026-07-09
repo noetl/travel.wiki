@@ -60,6 +60,7 @@ the widget contract.
 | [Travel-domain SLM](travel-slm) | Initiative (Phase 0 / RFC): replace the two OpenAI passes in the planner with a local fine-tuned small model behind a flag. The exact I/O contract, model/serving approach, dataset + eval + rollout plan. |
 | [Travel SLM journey](Travel-SLM-Journey) | Track record: chronology + decisions. The deterministic floor, the teacher-ceiling finding (constrained decoding beats scale), the Phase-1 dataset, the first real Apple-Silicon LoRA, and the honest "not yet Muno-ready" verdict. |
 | [Training the Travel SLM](Training-the-Travel-SLM) | Reproducible engineer guide: build the dataset, train locally on Apple Silicon (MLX) or on a GKE GPU pool, eval vs the floor, registry lineage, exact commands. |
+| [Travel SLM prompt spec](Travel-SLM-Prompt-Spec) | Living training and validation specification: user prompt families, extract/render system prompt contracts, assistant JSON targets, use-case coverage matrix, and dataset acceptance gates. |
 
 ### Integration surfaces
 

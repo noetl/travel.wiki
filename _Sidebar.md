@@ -13,6 +13,7 @@
 - [Travel-domain SLM](travel-slm)
 - [Travel SLM journey](Travel-SLM-Journey)
 - [Training the Travel SLM](Training-the-Travel-SLM)
+- [Travel SLM prompt spec](Travel-SLM-Prompt-Spec)
 
 **Integration**
 

@@ -7,6 +7,8 @@ seen this code before.
 
 For the *why* and the result history, read the
 [Travel SLM journey](Travel-SLM-Journey) page first. This page is the *how*.
+For the prompt families and functional coverage matrix that decide what goes
+into the dataset, read [Travel SLM prompt spec](Travel-SLM-Prompt-Spec).
 
 Two training paths are covered:
 
@@ -444,6 +446,8 @@ the blocker):**
 
 - [Travel SLM journey](Travel-SLM-Journey) — the track record + result analysis.
 - [Travel-domain SLM](travel-slm) — the design-stage RFC summary.
+- [Travel SLM prompt spec](Travel-SLM-Prompt-Spec) — the user prompt and
+  assistant JSON coverage matrix for training/eval.
 - [Widget contract](widget-contract) — the render-output schema the SLM emits.
 - [Playbook: itinerary-planner](playbook-itinerary-planner) — the consuming playbook.
 - Template pack README: [`automation/mlops/slm/README.md`](https://github.com/noetl/ops/blob/main/automation/mlops/slm/README.md)
