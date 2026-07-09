@@ -52,6 +52,113 @@ or card data in training prompts. Dates should be explicit ISO dates unless the
 case is specifically testing relative-date interpretation with a supplied
 `current_date`.
 
+## Instructions for engineers writing use-case specs
+
+Write use cases as training specifications, not product prose. The goal is to
+make every behavior testable by the NoETL SLM pipeline: a row in this document
+should become one or more JSONL examples, an oracle label, an eval assertion,
+and eventually a regression case when a model diverges.
+
+### Spec format
+
+Each use case should have these fields:
+
+| Field | Required | Guidance |
+| :-- | :-- | :-- |
+| `scenario_id` | yes | Stable dotted name, e.g. `hotel.filter.breakfast_wifi` or `transfer.pick.shared_shuttle`. Do not rename after data is generated; add a new scenario if semantics change. |
+| `coverage_id` | yes | Matrix ID from this page, e.g. `E3`, `G3`, `J1`. One use case may reference multiple IDs, but prefer one primary ID. |
+| `user_prompts` | yes | 3-10 natural user phrasings. Include messy, short, and realistic variants, not only polished prompts. |
+| `event_type` | yes | `user_message`, `user_widget_submit`, or `user_widget_cta_click`. CTA cases must include the `action_id`. |
+| `preconditions` | yes | Minimal `slot_state`, prior widgets, selected ids, current date, and tool summaries required for the prompt to make sense. |
+| `expected_extract` | yes for extract cases | Exact behavior class: slot patch, first tool request, render intent, and stale-result handling. |
+| `expected_render` | yes for render cases | Expected widget type sequence and key payload fields. Full payload can live in JSONL fixtures. |
+| `negative_constraints` | yes | What must not happen: no live booking, no invented prices, no stale hotel card strings, no secret echo, etc. |
+| `eval_split` | yes | `train`, `eval`, or `both`. High-risk and safety cases must have held-out eval examples. |
+| `notes` | optional | Product nuance, provider quirks, known drift, or model failure history. |
+
+Use this Markdown template for new scenario blocks:
+
+```text
+### <coverage_id>. <short behavior name>
+
+- scenario_id: <domain.area.behavior>
+- event_type: <user_message | user_widget_submit | user_widget_cta_click>
+- eval_split: <train | eval | both>
+- tags: [<tool>, <widget>, <risk>]
+- preconditions:
+  - <slot_state/thread/tool state required before the prompt>
+- user_prompts:
+  - "<natural prompt 1>"
+  - "<natural prompt 2>"
+  - "<natural prompt 3>"
+- expected_extract:
+  - slot_updates: <fields changed or "none">
+  - first_tool: <tool name or "none">
+  - render_intent: <intent>
+  - stale_results: <which downstream result ids must clear>
+- expected_render:
+  - widgets: [<widget_type>, ...]
+  - required_payload_fields: [<field>, ...]
+- negative_constraints:
+  - <thing the model must not do>
+- notes: <optional>
+```
+
+### Granularity rules
+
+- Split different decisions into different scenarios. "Find a hotel" and
+  "book this hotel" are separate rows because one searches and one books.
+- Split user-message and widget-CTA cases. "Pick the second hotel" and
+  `pick_hotel:<id>` exercise different resolution paths.
+- Keep one primary expected tool per extract example. If a user asks for
+  "book flight and find hotels", label the safe first step and document the
+  queued/next behavior in notes.
+- Include correction cases for every slot family: destination, dates, party,
+  budget, hotel filters, selected flight, selected hotel, selected activity,
+  and selected transfer.
+- Include sparse/error provider responses for every provider widget. Models
+  learn bad habits quickly if every fixture is a sunny-day response.
+- Include at least one held-out prompt using pronouns or references
+  ("that one", "the cheaper one", "same dates") for every selection widget.
+
+### How NoETL uses these specs
+
+The specs feed the NoETL SLM lifecycle in this order:
+
+1. **Spec row -> seed JSONL.** Engineers convert each scenario into one or
+   more rows under `repos/travel/automation/mlops/slm/travel/datasets/seed/`.
+2. **Seed JSONL -> oracle labels.** `dataset_build` runs the deterministic
+   oracle to create `labels.extract` and `labels.render`.
+3. **Oracle labels -> train/eval split.** The config split keeps held-out eval
+   cases separate from training cases. Safety and high-risk cases stay in eval.
+4. **Train split -> model fine-tune.** The finetune stage flattens each row
+   into role-specific prompt/completion examples for `extract` and `render`.
+5. **Eval split -> promotion gate.** `eval` compares the model against oracle
+   labels and widget schemas: tool match, render-intent match, slot update
+   match, widget type match, and schema validity.
+6. **Divergence -> spec update.** Every meaningful model failure should map
+   back to a `scenario_id`. If it does not, add a new scenario before adding
+   more data.
+
+This is deliberately boring: the model should learn the contract from many
+small, explicit examples. Avoid broad "make it smarter" scenarios. If a human
+cannot point to the expected JSON fields, the model cannot be evaluated.
+
+### Review checklist
+
+Before adding a new scenario to the corpus, verify:
+
+- The prompt contains no secret, payment card, unredacted PII, or live booking
+  request unless it is a negative/safety case.
+- The expected tool exists in the current live planner.
+- The expected `render_intent` exists in the current target vocabulary.
+- Every expected widget has a schema in `playbooks/widget-contract/`.
+- Numeric payload fields are numbers, not numeric strings, unless the scenario
+  explicitly tests repair/coercion.
+- The example states which downstream results become stale after corrections.
+- The scenario has a stable `scenario_id` and a coverage matrix ID.
+- At least one variant is reserved for eval if the case is high risk.
+
 ## Model roles
 
 The SLM is a two-role multitask model. A single model may serve both roles, but
