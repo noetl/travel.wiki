@@ -8,6 +8,8 @@
 - [Widget contract](widget-contract)
 - [Business data via playbooks](business-data-via-playbooks)
 - [Playbook: itinerary-planner](playbook-itinerary-planner)
+- [Playbook: flight-planner](playbook-flight-planner)
+- [Playbook: hotel-cards](playbook-hotel-cards)
 - [Playbook: calendar/list](playbook-calendar-list)
 - [Python → Rust migration](python-to-rust-migration)
 - [Travel-domain SLM](travel-slm)

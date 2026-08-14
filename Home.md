@@ -55,6 +55,8 @@ the widget contract.
 | [Widget contract](widget-contract) | The schema-driven contract between playbook outputs and SPA UI. How to add a widget. |
 | [Business data via playbooks](business-data-via-playbooks) | Pattern view: how every read and write of business data flows through a playbook step, never through the SPA or the gateway. Read + write + live-update paths end-to-end. |
 | [Playbook: itinerary-planner](playbook-itinerary-planner) | Walkthrough of the orchestrator playbook. What each step does and why. |
+| [Playbook: flight-planner](playbook-flight-planner) | Flight-focused planner restored from catalog `itinerary-planner` v41 and renamed. Why the rename made the restore safe, and the four runtime-contract changes v41 hit. |
+| [Playbook: hotel-cards](playbook-hotel-cards) | HotelBeds search returning the SPA hotel-card shape. Field-by-field mapping, the two product placeholders, and what the provider cannot supply. |
 | [Playbook: calendar/list](playbook-calendar-list) | Read playbook for the calendar widget. Called by the SPA on mount and on `calendar.event.touched` signals. |
 | [Python → Rust migration](python-to-rust-migration) | Playbook authoring gotchas migrating from the retired Python runtime to the Rust runtime: tool-definition shapes, the `start` step, `json:`/`input:` rules, step-result accessor paths, and the `playbook`-tool async-result caveat. |
 | [Travel-domain SLM](travel-slm) | Initiative (Phase 0 / RFC): replace the two OpenAI passes in the planner with a local fine-tuned small model behind a flag. The exact I/O contract, model/serving approach, dataset + eval + rollout plan. |
