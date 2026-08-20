@@ -94,12 +94,19 @@ Two different projects are in play and the split is not uniform:
 | Reference | Project | Why |
 |---|---|---|
 | `gcp_project` (Firestore + Places) | `noetl-demo-19700101` | `shastaratech-noetl-prod` does not have the firestore, places or aiplatform APIs at all. This key also selects *which Firestore database holds the thread data*, so repointing splits the data rather than moving it. |
-| `openai_secret_path` / `anthropic_secret_path` | `projects/1014428265962/...` (= the same old project, named by **number**) | Both candidate projects currently 403 for the worker GSA — see below. |
+| `openai_secret_path` / `anthropic_secret_path` | `projects/1014428265962/...` (= the same old project, named by **number**) | Declared but **inert** — this playbook has no LLM call. Both projects 403 for the worker GSA; irrelevant here since nothing reads them. |
 
 ⚠ The two secret paths name the project by **number**, so a search for the
 project *ID* does not find them.
 
 ## Known issue — extraction silently falls back
+
+> ⚠ **This playbook did not move to Vertex.** The itinerary planner's LLM pass
+> was swapped to Vertex AI Gemini in v71+ and no longer needs an API key;
+> `flight-planner` is still the restored v41 lineage, which has **no LLM call at
+> all** — its extraction is purely heuristic. The keychain note below describes
+> the secret aliases it still declares.
+
 
 The worker cannot currently read either LLM keychain alias:
 `secretmanager.versions.access` is denied on **both** projects. The worker
@@ -108,9 +115,13 @@ heuristic parser — while the execution still reports
 `playbook.completed COMPLETED`. The only in-band signal is
 `llm_contract.fallback_used: true` in the turn result.
 
-This affects the live itinerary-planner too; it is an IAM grant, not a config
-choice. Tracked as
-[ai-meta#268](https://github.com/noetl/ai-meta/issues/268).
+⚠ **Historical note.** This once affected the live itinerary-planner too, and
+[ai-meta#268](https://github.com/noetl/ai-meta/issues/268) tracked it. That is
+now **closed**: the planner's extraction moved to Vertex AI Gemini, which
+authenticates with Workload Identity and needs no secret at all. Only this
+playbook still declares the OpenAI/Anthropic aliases, and since it has no LLM
+call they are inert — the fallback described above is its *only* path, not a
+degradation.
 
 ## Why the Amadeus branch was deleted
 

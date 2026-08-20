@@ -1,5 +1,25 @@
 # Travel-domain SLM — replace OpenAI in the itinerary-planner
 
+> ⚠ **Premise updated 2026-08-18.** This page was written when the planner's two
+> passes were OpenAI calls. Two things have changed:
+>
+> 1. **The planner never actually had an LLM call** until v69 —
+>    `fallback_used` was a hardcoded literal and the api-key inputs were bound
+>    but never read. It was heuristic-only since inception
+>    ([ai-meta#268](https://github.com/noetl/ai-meta/issues/268)). So the SLM was
+>    never being compared against a live OpenAI arm; there was none.
+> 2. **The LLM backend is now Vertex AI Gemini 2.5 Flash**, not OpenAI —
+>    authenticated by Workload Identity, no API key. The SLM's target is
+>    therefore "replace the Vertex call", not "replace OpenAI".
+>
+> `oracle.py` remains a faithful reimplementation of the **heuristic**, which is
+> the correct role for a deterministic floor. The **teacher ceiling has still
+> never run in this playbook** — any claim that the SLM approaches or beats the
+> planner's LLM needs that arm working first.
+>
+> See [Playbook: itinerary-planner § LLM extraction](playbook-itinerary-planner).
+
+
 **Status (2026-06-26):** Phases A + B executed. The MLOps pipeline
 (dataset → finetune → eval → package, with G3 registry lineage) is
 **validated end-to-end**, and the **first real fine-tune** (Apple-Silicon

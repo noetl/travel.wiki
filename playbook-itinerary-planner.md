@@ -38,16 +38,19 @@ executes 8-9. The full list:
 |---|---|---|
 | `start` | `noop` | Entry step the Rust runtime requires; routes to `normalize_input`. See [Python → Rust migration §2](python-to-rust-migration). |
 | `normalize_input` | `python` | Validates and normalizes the incoming user-message payload. |
-| `load_slot_state` | `playbook` → `mcp/firestore.get_doc` | Reads `chat_threads/<id>/slot_state/current` projection. |
-| `extract_turn` | `python` | LLM JSON-mode extraction. Decides slot updates, tool requests, and what to render. |
-| `persist_turn_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Writes the projected slot state for the turn. |
-| `append_turn_events_atomically` | `playbook` → `mcp/firestore.batch_append_events` | Persists the user message, slot update, and optional tool-call event in sequence. |
-| `call_google_places` / `call_duffel_offers` / `call_duffel_create_order` / `call_hotelbeds_hotels` / `call_hotelbeds_activities` / `call_hotelbeds_transfers` | `playbook` → `mcp/<provider>` | Exactly one fires per turn (or `skip_tool_dispatch` for a no-tool turn), based on `extract_turn`'s decision. Hotels, activities, and transfers all come from **HotelBeds (APITUDE)** — three independent products, each its own MCP playbook — which replaced the removed Amadeus hotel search (Amadeus dropped developer-API support). |
-| `normalize_tool_response` | `python` | Coerces provider-specific responses into the shared internal shape. |
+| `load_slot_state` | `python` (**inline**) | Reads `chat_threads/<id>/slot_state/current` straight from the Firestore REST API. Was a `mcp/firestore` child playbook until v83 — that hop cost ~15 s for ~370 ms of work (see [Latency](#latency)). |
+| `extract_turn` | `python` | Slot extraction. Runs **Vertex AI Gemini** first, then the deterministic heuristic routes — see [LLM extraction](#llm-extraction). |
+| `call_google_places` / `call_duffel_offers` / `call_duffel_create_order` | `python` (**inline**) | Places and Duffel are called inline — no child execution. |
+| `call_hotelbeds_hotels` / `call_hotelbeds_book` / `call_hotelbeds_activities` / `call_hotelbeds_transfers` | `playbook` → `mcp/hotelbeds*` | Hotels, activities and transfers are three independent **HotelBeds (APITUDE)** products, each its own MCP playbook, which replaced the removed Amadeus hotel search (Amadeus dropped developer-API support). Still child playbooks — [ai-meta#286](https://github.com/noetl/ai-meta/issues/286) tracks inlining them. |
+| `skip_tool_dispatch` | `noop` | The no-tool branch. Load-bearing: exclusive-arc targets are skipped *terminally*, so the convergence point must not also be an arc of the branch. |
+| `normalize_tool_response` | `python` | Coerces provider-specific responses into the shared internal shape. Single convergence point for every provider branch. |
 | `render_widget_chat` | `python` | Builds the widget envelope(s) to send to the SPA. |
-| `persist_render_docs_atomically` | `playbook` → `mcp/firestore.batch_set_docs` | Persists tool replay docs, the final slot projection, and calendar-event docs when present. |
-| `append_render_events_atomically` | `playbook` → `mcp/firestore.batch_append_events` | Persists the tool response, widget envelope(s), and chat event in sequence. |
-| `final_result` | `python` | Composes the final result the SPA gets in the GraphQL `executePlaybook` response. |
+| `persist_all_atomically` | `playbook` → `mcp/firestore.batch_write` | Persists turn docs, render docs and events in **one** batched call. |
+| `final_result` | `python` | Composes the final result the SPA gets from `executePlaybook`. |
+| `shadow_slm_compare` | `python` | Shadow SLM comparison — off by default, never served. |
+
+Exactly one provider branch fires per turn (or `skip_tool_dispatch` on a
+no-tool turn), chosen by `extract_turn`.
 
 > The MCP sub-playbook calls use `tool: kind: playbook` (`path:` +
 > `payload:`). They were originally authored as the Python
@@ -71,7 +74,11 @@ workload:
   event_payload:                        # the actual user input
     text: "trip to Paris"
   firestore_database: "(default)"
-  ai_provider: "openai"                 # openai / anthropic
+  ai_provider: "vertex-ai"              # was "openai" until v71
+  llm_extraction_model: "gemini-2.5-flash"
+  vertex_project: "noetl-demo-19700101"
+  vertex_region: "us-central1"
+  llm_extraction_enabled: true          # per-execution kill switch
   flight_provider: "duffel"             # duffel
   duffel_env: "test"
 ```
@@ -81,10 +88,12 @@ The SPA fills these in when it calls `executePlaybook` from
 
 Credentials live in the NoETL keychain, not in the workload:
 
-- `keychain.openai_token.api_key`
-- `keychain.anthropic_token.api_key`
 - `db_credential: pg_auth`
 - `nats_credential: nats_credential`
+- `keychain.openai_token.api_key` / `keychain.anthropic_token.api_key` — **still
+  bound but no longer read.** Extraction moved to Vertex AI, which authenticates
+  with the pod's Workload Identity rather than an API key. The aliases are left
+  in place so nothing referencing them breaks.
 
 The playbook references them by alias; the tool resolves them at
 step execution. See the
@@ -424,6 +433,87 @@ playbook-specific status:
    See [Python → Rust migration §5](python-to-rust-migration).
 
 Umbrella: [noetl/travel#60](https://github.com/noetl/travel/issues/60).
+
+## LLM extraction
+
+`extract_turn` runs **Vertex AI Gemini 2.5 Flash** in
+`noetl-demo-19700101` / `us-central1`, authenticated with the pod's **Workload
+Identity** — no API key, and no OpenAI dependency.
+
+### It is a slot extractor, not a call builder
+
+This split is the whole design. The model runs **before** the routing chain and
+contributes `slot_updates` **only**; the deterministic heuristic then routes and
+builds every provider call.
+
+The model understands `"Lisbon"`, which the heuristic's small gazetteer cannot.
+The heuristic constructs geolocation, IATA codes and default dates correctly,
+which the model does not. Letting the model choose tools *and* build their
+arguments was tried and broke flights, hotels and transfers.
+
+Two pieces of deterministic glue bridge them: `region` is derived from
+`flight_destination`, and from an airport code in the raw text, because every
+provider branch gates on `region_ready`.
+
+### Rules the extraction path enforces
+
+| rule | why |
+| :-- | :-- |
+| **Merge, never replace.** The model may add or override a slot, never delete one the heuristic established. | It returned `{}` for a widget payload, wiping the parsed dates and looping the date picker forever. |
+| **Skip the model entirely on `user_widget_submit` / `user_widget_cta_click`.** | The payload is typed and authoritative — nothing to infer, and it saves a round trip. |
+| **Validate against the routing-arc vocabulary** before accepting slots, tool ids or render intents. | Arcs are exclusive and non-selected targets are skipped *terminally*, so a hallucinated tool id wedges the turn silently. |
+| **The heuristic is the floor.** Any LLM failure falls back to it. | `llm_extraction_enabled: false` forces it per execution. |
+
+### Reading the outcome
+
+`llm_contract` on every turn records what actually happened:
+
+```json
+{"provider":"vertex-ai","model":"gemini-2.5-flash","temperature":0,
+ "response_format":"json_object","fallback_used":false}
+```
+
+`fallback_used: true` carries a `fallback_reason` naming the cause — a Vertex
+HTTP status, `skipped: structured widget event parsed deterministically`, or
+`disabled by llm_extraction_enabled`.
+
+⚠ **`fallback_used: false` alone is not evidence of a correct turn.** The first
+live Vertex turns had it while regressing real surfaces. Check the rendered
+widget too.
+
+### Model availability
+
+`gemini-2.5-flash`, deliberately — the **entire 2.0 and 1.5 generation returns
+HTTP 404** for this project in both `us-central1` and `global`. Only 2.5-flash
+and 2.5-pro resolve. Model, project and region are workload keys, so switching
+to `gemini-2.5-pro` needs no code change.
+
+## Latency
+
+A turn is dominated by orchestration, not work. Measured on prod:
+
+| | |
+| :-- | --: |
+| wall clock | ~76–107 s |
+| events per turn | 63 |
+| sum of in-step work | ~15–17 s |
+| **orchestration tax** | **~82%** |
+
+Every event transition is spaced a near-uniform 0.8–1.2 s — a dispatch cadence,
+about 4.5 s of fixed cost per step regardless of what the step does.
+
+Two consequences worth knowing before optimising:
+
+- **Reducing work does not reduce turn latency here.** Inlining
+  `load_slot_state` removed ~14 s of work (15.1 s → ~1.3 s) and moved wall clock
+  by nothing measurable.
+- **A child-playbook hop costs ~10–15 s regardless of work.** Places inline =
+  663 ms work → 1.5 s; Firestore as a child = 369 ms work → 11.4 s. The four
+  remaining HotelBeds child steps are why hotel/activity/transfer turns measure
+  98–107 s against 76–85 s for the inline paths.
+
+The dominant term is the dispatch cadence itself —
+[ai-meta#155](https://github.com/noetl/ai-meta/issues/155).
 
 ## Related
 

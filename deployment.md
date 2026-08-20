@@ -43,7 +43,7 @@ list is in
 |---|---|
 | `VITE_NOETL_API_BASE_URL` | Direct NoETL API base, used only in guest mode (local dev). |
 | `VITE_GATEWAY_BASE_URL` | Production gateway URL (e.g. `https://gateway.mestumre.dev`). |
-| `VITE_ALLOW_GUEST` | `true` to bypass auth in local dev. Production builds set this `false`. |
+| `VITE_ALLOW_GUEST` | Allows an unauthenticated visitor to use the demo. **The public demo now builds with this `true`** so `mestumre.dev` is usable without a login; it is set on the `travel` Pages project and in the workflow. Set `false` for a login-only deployment. |
 | `VITE_AUTH0_DOMAIN` | Auth0 tenant (e.g. `mestumre-development.us.auth0.com`). |
 | `VITE_AUTH0_CLIENT_ID` | Auth0 SPA client ID (public value). |
 | `VITE_GOOGLE_MAPS_KEY` | Restricted Google Maps embed key fetched by CI from GSM secret `maps-java-script-api` through WIF. |
@@ -67,6 +67,34 @@ bundle will load the shell but break map and photo surfaces.
 
 Wrangler still picks up `wrangler.toml` in the workflow. The `main`
 branch is the production deployment; other branches map to preview URLs.
+
+### ⚠ The keyless-bundle race, and how to check for it
+
+The Pages project has historically also had a **native Cloudflare Git
+integration** that auto-builds on push. That build has no access to the Actions
+job environment, so it produces a **keyless bundle** — and it *races* the keyed
+Actions deploy for the production alias. When the keyless build won, the shell
+loaded fine and every map and photo surface silently broke: the SPA appends the
+restricted key to Google photo URLs at `<img>` time via `withMapsKey()`, so with
+no key in the bundle the URL goes out unkeyed, Google returns 403, and
+`PhotoStrip` falls back to "No photo available".
+
+Nothing errors. The only way to tell is to look at the served bundle:
+
+```bash
+BUNDLE=$(curl -s https://mestumre.dev/ | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1)
+curl -s "https://mestumre.dev$BUNDLE" | grep -c 'AIza'      # must be > 0
+curl -s "https://mestumre.dev$BUNDLE" | grep -c 'ALLOW_GUEST'
+```
+
+A `0` on the first command means a keyless build is being served — the Actions
+deploy lost the race, or did not run. Tracked as
+[ai-meta#177](https://github.com/noetl/ai-meta/issues/177); the durable fix is
+to disable the native Git integration so only the keyed workflow deploys.
+
+Note the emitted photo URL is keyless **by design**: a keyed URL would be
+scrubbed to `[REDACTED]` at the response boundary and fail the `place_card`
+`uri` contract, so the browser — not the playbook — supplies the key.
 
 Cloudflare Pages sits behind Cloudflare DNS for
 `travel.mestumre.dev`. Access protection (Cloudflare Access)
@@ -112,12 +140,21 @@ page on the ops wiki.
 
 The production setup:
 
+- `mestumre.dev` (apex) → the travel demo. The apex serves the same
+  Pages deployment as `travel.mestumre.dev`; both resolve to the identical
+  bundle.
 - `travel.mestumre.dev` → Cloudflare Pages (SPA).
 - `gateway.mestumre.dev` → Cloudflare Tunnel → GKE gateway
   service.
+- `noetl.mestumre.dev` → the NoETL console, gated by **Cloudflare Access** in
+  front of Auth0. Access is the outer gate; the app still runs its own Auth0
+  session behind it.
 - Auth0 application: `Allowed Callback URLs`,
   `Allowed Logout URLs`, `Allowed Web Origins`, and
-  `Allowed Origins (CORS)` all include `https://travel.mestumre.dev`.
+  `Allowed Origins (CORS)` include **every origin the SPA is served from** —
+  `https://travel.mestumre.dev` **and the apex `https://mestumre.dev`**, plus
+  `https://noetl.mestumre.dev` for the console. A missing apex entry surfaces
+  as a callback rejection on a login that works fine from the subdomain.
 - Auth0 application's `application_type` is `Single Page
   Application` (no client secret used in the browser flow; the
   gateway has the client secret server-side).
