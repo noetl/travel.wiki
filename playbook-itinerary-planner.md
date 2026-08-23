@@ -576,6 +576,43 @@ alternatives:         ["raise_budget", "flexible_dates", "nearby_airports"]
 
 Relaxations are offered, never applied.
 
+### One-way vs round trip — date provenance
+
+A single date ("on 2026-10-10") derives a checkout at **+4 days**. That is
+correct for a hotel stay, and it used to be sent as the flight `return_date` —
+turning a one-way ask into a round-trip search the user never made, priced
+accordingly. On that exact query the fix moved the fare **86.11 → 38.37 USD**.
+
+`dates_explicit_range` records the provenance. It is set only by a stated range
+(`2026-10-10 to 2026-10-14`), an explicit return word ("returning", "round
+trip", "coming back"), or the date-picker widget, which submits a real range by
+construction. A return leg is sent only for an actual round trip.
+
+`check_out_date` on its own is not evidence of a round trip.
+
+### Corrections keep the flight context
+
+"actually make it business class" carries no flight keyword. Keyword matching
+alone dropped the turn into the guided itinerary flow and asked for travellers,
+abandoning the search being corrected.
+
+A thread that already has a route **and** a date stays a flight thread when the
+turn only adjusts a flight-relevant slot (cabin, nonstop, layover, time of day,
+baggage, refundability, one-way/round-trip). Genuine subject switches — hotels,
+activities, transfers, booking — match their own branches, which sit above this
+one, and are unaffected.
+
+Two turns on one thread, prod, live provider:
+
+| turn | cabin | result |
+| :-- | :-- | :-- |
+| `flight from Lisbon to Paris on 2026-10-10` | economy | 38.37 USD |
+| `actually make it business class` | business | route + date preserved |
+
+The corrected turn is also the clearest evidence the ranking works — Cheapest
+342.10 (1 stop) · Fastest 475.60 (nonstop 2h25m) · **Best value 378.59**:
+neither the cheapest nor the fastest offer.
+
 ### Stale-result invalidation
 
 Changing `region`, `flight_origin`, `flight_destination`, either date, `party`,
