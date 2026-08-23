@@ -517,6 +517,10 @@ The dominant term is the dispatch cadence itself —
 
 ## Nothing is fabricated any more
 
+> **This section is the code-level view.** The property itself, why it matters,
+> the rules that enforce it and how to keep it from regressing live on
+> [Anti-fabrication design](anti-fabrication).
+
 The planner used to invent results on **every** provider surface. When a
 provider returned nothing, a synthetic item was rendered and the execution
 reported `COMPLETED` — no error, no warning, no marker. Removed for flights in
@@ -587,6 +591,10 @@ four rendered its `error_card` with no synthetic item present.
 incident), so archiving it needs an operator. Nothing calls it.
 
 ## Flight search
+
+> **Behaviour guide:** [Flight use-cases](flight-use-cases) covers F1–F10, the
+> coverage matrix and the roadmap. This section is how it is wired in the
+> playbook.
 
 Implements the *Flights Training Use Cases* spec (rules 1–10, scenarios
 F1–F10). Landed in **v87**;

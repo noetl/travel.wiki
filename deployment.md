@@ -128,9 +128,12 @@ The SPA's *backend* is on a separate cluster:
   fronted by a Cloudflare Tunnel (`cloudflare/noetl-gke-gateway-tunnel`).
 - **NoETL server + worker pool:** GKE deployment in the
   `noetl` namespace, exposed only inside the cluster.
-- **NATS:** GKE deployment in the `nats` namespace.
 - **Postgres:** Cloud SQL with PgBouncer in the `postgres`
   namespace.
+
+  ⚠ NATS used to sit between the server and the worker pool and is
+  **gone** — the event bus is EHDB end-to-end and there is no `nats`
+  namespace on the prod cluster. Verified 2026-08-23.
 
 For the deploy mechanism on the backend side, see the
 [GKE Helm install](https://github.com/noetl/ops/wiki/automation-gcp-gke)

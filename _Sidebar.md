@@ -2,6 +2,13 @@
 
 - [Home](Home)
 
+**Start here**
+
+- [Travel user guide](travel-user-guide)
+- [Anti-fabrication design](anti-fabrication)
+- [Flight use-cases](flight-use-cases)
+- [Validating the travel flows](validating-the-travel-flows)
+
 **Architecture**
 
 - [Architecture](architecture)

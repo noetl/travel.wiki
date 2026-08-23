@@ -47,6 +47,15 @@ the widget contract.
 
 ## Pages
 
+### Start here
+
+| Page | What |
+|---|---|
+| [Travel user guide](travel-user-guide) | **Orientation.** The whole flow end to end as it runs today (`itinerary-planner` v93, `flight-planner` v4): the two playbooks, the five providers, the Vertex/Gemini slot-extraction pass, and the deployment. A map to the pages below, not a duplicate of them. |
+| [Anti-fabrication design](anti-fabrication) | **The integrity property.** The planner never presents invented data as real — not inventory, not prices, not the inputs it searched on. What was wrong on all five surfaces, the three rules that replace it, and how to keep it from regressing. |
+| [Flight use-cases](flight-use-cases) | F1–F10 behaviour: gating, origin inference, the three result groups (best value ≠ cheapest), duration heuristic, budget post-filter, corrections, lap infants — plus the coverage matrix and what is roadmap. |
+| [Validating the travel flows](validating-the-travel-flows) | Runnable checks: the priority prompts and their expected behaviour, how to prove nothing is fabricated (positive control), and the known follow-ups. |
+
 ### Architecture and concepts
 
 | Page | What |
@@ -76,6 +85,7 @@ the widget contract.
 | Page | What |
 |---|---|
 | [Deployment](deployment) | Vite build, Docker container, nginx config, Cloudflare Pages, Wrangler. |
+| [Validating the travel flows](validating-the-travel-flows) | How to verify the planner against live providers: priority scenarios, the positive-control method for empty-provider branches, front-end bundle checks. |
 | [Adapting for your domain](adapting-for-your-domain) | Fork-and-replace checklist for non-travel industries. |
 
 ## In-repo source-of-truth files

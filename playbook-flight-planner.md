@@ -164,6 +164,11 @@ there; the credential-backed path is validated on prod.
 
 ## Related
 
+- [Flight use-cases](flight-use-cases) — F1–F10 behaviour. ⚠ Implemented in the
+  **itinerary-planner** (v93), which is the playbook the SPA calls; this
+  standalone lineage does not carry it.
+- [Anti-fabrication design](anti-fabrication) — the synthetic-offer fallback was
+  removed here too (v4).
 - [Playbook: itinerary-planner](playbook-itinerary-planner) — the live planner.
 - [Playbook: hotel-cards](playbook-hotel-cards) — HotelBeds card search.
 - [Python → Rust migration](python-to-rust-migration) — the runtime contract
