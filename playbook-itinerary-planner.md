@@ -515,6 +515,96 @@ Two consequences worth knowing before optimising:
 The dominant term is the dispatch cadence itself —
 [ai-meta#155](https://github.com/noetl/ai-meta/issues/155).
 
+## Flight search
+
+Implements the *Flights Training Use Cases* spec (rules 1–10, scenarios
+F1–F10). Landed in **v87**;
+[ai-meta#289](https://github.com/noetl/ai-meta/issues/289) carries the gap
+analysis and the coverage matrix.
+
+### It no longer invents anything
+
+Two fabrications were removed, both of which returned a confident wrong
+answer rather than an error:
+
+- **Inventory.** An empty Duffel response rendered
+  `{"offer_id": "synthetic-offer-1", "price": {"total": "220.00"}}` as
+  bookable. Now an `error_card` carrying `reason_code`,
+  `blocking_constraints` and `alternatives`.
+- **Inputs.** A search missing origin, destination or date became
+  `NYC -> PAR` departing today+30 (`SFO -> MIA` on the guided branch).
+  Now `render_intent = {"kind": "collect_missing", "missing": [...],
+  "blocking": "flight_search"}`.
+
+The equivalent synthetic fallbacks still exist for places, hotels,
+activities and transfers — flights are the only surface cleaned so far.
+
+### Slots the flight branch reads
+
+| Slot | Source | Notes |
+| :-- | :-- | :-- |
+| `flight_origin` | message, else `default_origin` workload key (`SFO`) | an explicit origin always wins over the platform default |
+| `flight_destination` | message / region anchor | no default — absence gates the turn |
+| `check_in_date` / `check_out_date` | message, widget, relative parse | absence gates the turn |
+| `party` | message | maps to Duffel passengers, incl. lap infants |
+| `budget` | `{basis, cap, currency}` | **post-filter** — Duffel has no price parameter |
+| `flight_filters` | message | `nonstop`, cabin, baggage, depart window, trip type |
+| `max_flight_hours` | derived from `nights` | ranking hint only, never a filter |
+
+### Ranking — three groups
+
+`_rank_offer_groups` emits Cheapest, Fastest and **Best value**. Best value is
+deliberately *not* the cheapest fare: it takes the faster half of the results
+(minimum 3), applies the duration hint and a nonstop nudge on short trips, and
+picks the lowest price-per-hour.
+
+The duration heuristic (`<=2` nights → 2 h, `<=5` → 4 h, `<=9` → 9 h) only
+reorders. It never removes an offer, so a long-haul option stays visible on a
+weekend trip.
+
+### Hard constraints are never silently dropped
+
+A budget cap post-filters the normalised offers. When **nothing** qualifies the
+list is emptied on purpose — keeping the over-cap fares would present them as
+if they met the constraint. The renderer then raises the `error_card`:
+
+```
+reason_code:          "no_flight_results"
+blocking_constraints: ["budget 50 EUR"]
+alternatives:         ["raise_budget", "flexible_dates", "nearby_airports"]
+```
+
+Relaxations are offered, never applied.
+
+### Stale-result invalidation
+
+Changing `region`, `flight_origin`, `flight_destination`, either date, `party`,
+`budget` or `flight_filters` drops the cached offers and offer ids, so a
+follow-up turn cannot render results computed under superseded constraints.
+
+### Slot aliasing — why one bad key used to lose the turn
+
+The LLM returns `departure_date`, `origin`, `travelers`; none are slot names,
+and a single unknown key rejected the **whole** payload. An explicit "Lisbon"
+was silently dropped and the platform default used instead — the failure looked
+like a bad default rather than a rejected extraction. Unknown keys are now
+mapped through `_SLOT_ALIASES` instead of discarding the turn.
+
+### Not implementable on Duffel
+
+`offer_requests` accepts `slices`, `passengers`, `cabin_class` and
+`max_connections`. There is no price parameter and no baggage filter, so:
+
+| Wanted | Status |
+| :-- | :-- |
+| budget as a search constraint | post-filter only |
+| baggage-aware filtering | roadmap — needs fare-rule data |
+| multi-city | roadmap — needs multi-slice construction |
+| change / cancel semantics | roadmap — needs fare rules |
+
+Recorded as roadmap rather than approximated: an approximation here would be
+the same class of defect as the synthetic offer.
+
 ## Related
 
 - [Python → Rust migration](python-to-rust-migration) — the
