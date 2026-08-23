@@ -515,6 +515,77 @@ Two consequences worth knowing before optimising:
 The dominant term is the dispatch cadence itself —
 [ai-meta#155](https://github.com/noetl/ai-meta/issues/155).
 
+## Nothing is fabricated any more
+
+The planner used to invent results on **every** provider surface. When a
+provider returned nothing, a synthetic item was rendered and the execution
+reported `COMPLETED` — no error, no warning, no marker. Removed for flights in
+v87/v88 ([#289](https://github.com/noetl/ai-meta/issues/289)) and for the rest
+in **v93** ([#290](https://github.com/noetl/ai-meta/issues/290)).
+
+| Surface | What it invented | Now |
+| :-- | :-- | :-- |
+| flights | `synthetic-offer-1`, $220, bookable | `error_card` · `no_flight_results` |
+| places | `synthetic-miami`, 4.6★ from 1,200 reviews | `error_card` · `no_place_results` |
+| hotels | "Stay in \<city\>", 8.4 score, 4★, EUR 180/night | `error_card` · `no_hotel_results` |
+| activities | "Top experience in \<city\>", EUR 45 | `error_card` · `no_activity_results` |
+| transfers | EUR 44.40 "Shared shuttle" | `error_card` · `no_transfer_results` |
+
+Every card carries `reason_code`, `blocking_constraints` and `alternatives`.
+Relaxations are offered, never applied.
+
+### Required-input gating
+
+A provider is not called until its real inputs exist.
+
+| Surface | Gate |
+| :-- | :-- |
+| places | region (pre-existing) |
+| hotels | region + **dates** |
+| activities | region + **dates** |
+| transfers | region + **date** + a resolvable airport and drop-off |
+| flights | origin + destination + date |
+
+Hotels and activities previously defaulted dates to `today+30` for four nights,
+so "hotels in Paris" searched and **priced** a stay nobody asked for. Activities
+are the subtler case: the tours returned are real, just real on the **wrong
+dates**, so every field looks genuine and nothing reads as wrong.
+
+### Transfers — the three fabricated inputs
+
+Worth stating separately because it invented more than the others:
+
+1. the outbound date (`today+30`);
+2. the **drop-off** — city-centre coordinates from a five-city hard-coded map,
+   even when the user said "to my hotel";
+3. outside those five cities, the **pickup** — a *city* code used as an IATA
+   *airport* code, with an empty destination string alongside it.
+
+Now: gates on the date; prefers a real geocoded `region_center` over the
+hard-coded table; gates with `transfer_endpoints_unknown` when no airport or
+drop-off resolves, naming both blockers; and **discloses** the drop-off —
+"priced to Paris city centre… tell me your hotel address and I will re-quote"
+— instead of letting "my hotel" stand.
+
+⚠ A picked hotel stores only `picked_hotel_id`, **no coordinates**, so
+re-quoting against a real property is not possible yet. The disclosure is the
+honest interim, not the destination.
+
+### Proving an empty-provider branch
+
+Places and HotelBeds do not return empty for a real city on demand, and
+searching a nonsense city proves nothing — that gates at region and never
+reaches the provider. A clean run there is a claim about the gate, not the
+render branch.
+
+The branch is proved with a **positive control**: the same playbook registered
+at a throwaway catalog path with the provider list forced empty. Each of the
+four rendered its `error_card` with no synthetic item present.
+
+⚠ `muno/playbooks/_probe-empty-results` is still registered on prod —
+`/api/catalog/delete` returns **403** (protected since the soft-delete
+incident), so archiving it needs an operator. Nothing calls it.
+
 ## Flight search
 
 Implements the *Flights Training Use Cases* spec (rules 1–10, scenarios
