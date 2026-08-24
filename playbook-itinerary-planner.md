@@ -556,6 +556,46 @@ currencies differ — and the user is told:
 `budget.currency_explicit` records provenance the same way `dates_explicit_range`
 does: a bare `under 300` carries no currency claim and still filters normally.
 
+## The inlined provider code is authoritative (v98–v99)
+
+Owner decision, 2026-08-24
+([#295](https://github.com/noetl/ai-meta/issues/295)): the HotelBeds dispatch
+code **inlined in this playbook is the source of truth**. The standalone MCP
+playbooks in [`noetl/ops`](https://github.com/noetl/ops/tree/main/automation/agents/mcp)
+are **non-authoritative mirrors**, kept because they still have callers —
+chiefly `muno/playbooks/hotel-cards` (verified against the live catalog, not the
+repo).
+
+**Reconciliation requirement:** a provider change lands **here first**, then is
+mirrored into `noetl/ops` in the same change set. A fix made only in the mirror
+never reaches production; a fix made only here leaves `hotel-cards` behind.
+
+⚠⚠ **Recording that decision exposed an unshipped bug fix.** The two copies had
+diverged in **both directions**, and each looked correct alone:
+
+| | ops mirror | registered / live |
+| :-- | :-- | :-- |
+| [#175](https://github.com/noetl/ai-meta/issues/175) fix — activities + transfers | present | **never registered** |
+| project name | retired `noetl-demo-19700101` | correct prod project |
+
+So production never had #175 for activities/transfers, and the v97 inlining
+faithfully copied the **unfixed** version. #175 matters here specifically: the
+planner builds `error_card.description` from the provider's `summary`, so
+returning the raw diagnostic is how a HotelBeds `{...auditData...}` blob reached
+the UI.
+
+Both halves are merged in **v98/v99**: #175 present in all four inlined steps,
+retired project gone.
+
+⚠ The obvious "fix the stale repo" move — overwriting the mirror with the live
+content — **would have deleted the #175 fix.** Check which direction the drift
+runs before reconciling.
+
+**Guard:** `./playbooks/drift-audit.sh provider-inline` in `noetl/ai-meta`
+compares each inlined step against its mirror and reports character counts, #175
+presence and retired-project presence per side. Verified to fire before the
+reconciliation and pass after.
+
 ## Provider dispatch is inlined (v97)
 
 [#286](https://github.com/noetl/ai-meta/issues/286). A `kind: playbook` hop
