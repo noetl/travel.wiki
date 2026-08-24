@@ -174,11 +174,32 @@ issue, not a new one.
 
 | Issue | What you may see |
 | :-- | :-- |
-| [#292](https://github.com/noetl/ai-meta/issues/292) | A budget cap in one currency compared to a fare in another as a bare number. Only masked because Duffel returns USD. |
-| [#293](https://github.com/noetl/ai-meta/issues/293) | Transfers quote to the **city centre**, not a picked hotel. Disclosed in the bot text; a picked hotel stores no coordinates. |
+| ~~#292~~ | **Fixed in v96** — a cap in a different currency is no longer applied, and the turn says so. Bare numbers still filter. |
+| ~~#293~~ | **Fixed in v95** — transfers now quote to the picked hotel's own coordinates. City-centre disclosure remains only when no hotel is picked. |
 | [#294](https://github.com/noetl/ai-meta/issues/294) | `muno/playbooks/_probe-empty-results` still registered on prod. Nothing calls it; needs catalog-admin to archive. |
 | [#177](https://github.com/noetl/ai-meta/issues/177) | Keyless Cloudflare bundle racing the keyed Actions deploy. |
 | [#291](https://github.com/noetl/ai-meta/issues/291) | Multi-city, baggage filtering and fare-rule semantics are **not implemented** — by decision, not omission. |
+
+### Checking the transfer drop-off (#293)
+
+Three turns on one `thread_id`:
+
+1. `hotels in Paris 2026-10-10 to 2026-10-14` → `hotel_list`
+2. pick a hotel (`user_widget_cta_click`, `action_id: view_hotel:<id>`) →
+   `picked_hotel_location` carries that hotel's lat/lng
+3. `airport transfer on <date>` → `to_code` must be **the hotel's coordinates**,
+   `dropoff_is_city_centre=false`, and the bot names the hotel
+
+With no hotel picked, `to_code` falls back to the city centre and the
+disclosure must still appear.
+
+### Checking the currency guard (#292)
+
+| Prompt | Expect |
+| :-- | :-- |
+| `... under 50 EUR` (fares in USD) | results shown, **not filtered**, plus an explicit "budget was NOT applied" note |
+| `... under 10 USD` | `error_card` — still filters |
+| `... under 10` | `error_card` — bare number treated as the fare currency |
 
 ## Related
 

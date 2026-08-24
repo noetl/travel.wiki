@@ -515,6 +515,70 @@ Two consequences worth knowing before optimising:
 The dominant term is the dispatch cadence itself —
 [ai-meta#155](https://github.com/noetl/ai-meta/issues/155).
 
+## Transfers quote to the picked hotel (v95)
+
+Since [#293](https://github.com/noetl/ai-meta/issues/293) the drop-off is the
+**picked hotel's own coordinates**, not the city centre.
+
+HotelBeds returns `latitude`/`longitude` per hotel on the availability
+response and `_hotel_card` already kept them as `location.lat/lng`, so no extra
+provider call and no geocoding were needed — the coordinates were in slot state
+all along, they just were not carried across the pick.
+`picked_hotel_location` now persists them at pick time; picking a *different*
+hotel invalidates any transfer quote priced to the previous drop-off.
+
+Resolution order: **picked hotel → geocoded `region_center` → the five-city
+table.** Only the first may be described as the hotel; the other two keep the
+city-centre disclosure.
+
+⚠ **Coordinates must be coerced, not type-checked.** Slot state round-trips
+through Firestore and the numbers come back as **strings**, so an
+`isinstance(x, (int, float))` guard silently rejects a good hotel location on
+every turn after the one that stored it — the drop-off falls back to the city
+centre while `picked_hotel_location` sits in state looking correct. Only
+executing it revealed this; the code read fine.
+
+## Budget caps are never compared across currencies (v96)
+
+[#292](https://github.com/noetl/ai-meta/issues/292). The post-filter used to
+compare raw **numbers**: a `50 EUR` cap against a `38.37 USD` fare as if
+50 EUR == 50 USD. It looked correct only because Duffel happens to quote these
+routes in USD.
+
+There is no FX source in the catalog, and inventing a rate would be the same
+defect class as inventing inventory, so the cap is **not applied** when the
+currencies differ — and the user is told:
+
+> Note: your 50 EUR budget was NOT applied — these fares are quoted in USD and
+> I have no exchange rate, so I did not compare them. Restate the budget in USD
+> and I will filter.
+
+`budget.currency_explicit` records provenance the same way `dates_explicit_range`
+does: a bare `under 300` carries no currency claim and still filters normally.
+
+## Provider dispatch is inlined (v97)
+
+[#286](https://github.com/noetl/ai-meta/issues/286). A `kind: playbook` hop
+costs **~9s of orchestration regardless of the work done**. All provider
+dispatch is now `kind: python` inline:
+
+| Step | Before | After |
+| :-- | --: | --: |
+| `call_hotelbeds_hotels` | 9.3 s | **3.0 s** |
+| `call_hotelbeds_activities` | ~9 s | **1.9 s** |
+| `call_hotelbeds_transfers` | ~9 s | **1.7 s** |
+| hotels turn, event span | 24.9 s | **17.8 s** |
+
+⚠ The code was lifted from the **registered catalog content, not `repos/ops`** —
+the two had drifted (`hotelbeds`: 47,295 chars live vs 37,945 in the repo), so
+inlining the repo copy would have shipped stale provider code while every test
+passed.
+
+⚠ **The provider code now exists in two places.** A provider fix must be applied
+to both the planner and the MCP playbook — the same drift the change had to work
+around. The only remaining `kind: playbook` step is `persist_all_atomically`,
+which is fire-and-forget and off the latency path.
+
 ## Nothing is fabricated any more
 
 > **This section is the code-level view.** The property itself, why it matters,
