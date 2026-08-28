@@ -142,6 +142,51 @@ Held as preferences but **not claimed as applied**: baggage, fare flexibility,
 departure-time window. Duffel cannot filter on them, so the planner does not
 imply it did.
 
+## Baggage and fare flexibility — implemented, **disabled for latency**
+
+Owner decision, 2026-08-27. The capability exists end to end and is **switched
+off**; this section records why, and how to turn it back on.
+
+**Duffel does return the data** — a live `GET /air/offers/{id}` carries
+`baggages: [{quantity, type}]` and `conditions: {change_before_departure,
+refund_before_departure}`. But the **search** response (`offer_requests`) carries
+neither. Populating them costs **one extra GET per shown offer**.
+
+Measured on prod: `call_duffel_offers` **2.6s → 8.5–9.9s** for 10 offers. That
+was judged too slow, so enrichment is **off by default** and search sits at
+**~2.0–3.0s**.
+
+**Consequence, accepted:** with enrichment off every offer reads as *unknown*, so
+the baggage and fare-flexibility preferences cannot steer. Nothing is
+fabricated — unknown never excludes, and no offer is labelled as having or
+lacking a bag. Asking for "a checked bag" simply returns the normal ranking.
+
+**It was proven to work before being switched off:**
+
+| Ask | Best value | Cheapest |
+| :-- | :-- | :-- |
+| plain | 34.34 · `checked=0` | 34.34 |
+| "with a checked bag" | **79.70 · `checked=1`** | 34.34 |
+| "refundable" | **81.43 · `refundable=true`** | 34.34 |
+
+**To re-enable:** pass `enrich_offers: "1"` in the tool arguments. Nothing else
+changes — the field pass-through, the counters and the preference predicates are
+all still in place. A middle option, if this is revisited, is to enrich
+*conditionally* — only on turns where the user actually asks for a bag or a
+refundable fare — so the cost is paid only when it buys something.
+
+⚠ Three bugs were found while proving this, each of which made the feature look
+implemented while doing nothing: a `retryable` kwarg `_request` does not accept
+(swallowed by a broad `except`, silently skipping every offer); `baggages` read
+from the offer's top-level `passengers` instead of
+`slices[].segments[].passengers[]`; and a **second** whitelist in `_offer_card`
+dropping the fields after the dispatch had retained them. Enrichment outcomes
+are now counted (`enrich_ok` / `enrich_err`) so a silent skip cannot masquerade
+as missing provider data again.
+
+**F7's departure-time window is unaffected and stays on** — it reads
+`segments[].departure.at` from the list response and costs nothing.
+
 ## Coverage matrix
 
 ### General rules
@@ -169,7 +214,7 @@ imply it did.
 | F4 | Exact dates, destination missing | ✅ gates on destination |
 | F5 | Budget-led | ⚠ partial — post-filter + relaxation; no price parameter, and [#292](https://github.com/noetl/ai-meta/issues/292) currency |
 | F6 | Relative / window dates | ⚠ partial — relative parsing works ("next weekend" → a real date); month-*window* scanning is roadmap |
-| F7 | Route / stops / baggage / cabin / timing | ⚠ partial — cabin + nonstop applied; baggage & flexibility stored, not claimed |
+| F7 | Route / stops / baggage / cabin / timing | ⚠ partial — cabin, nonstop and **departure window** applied; baggage & flexibility implemented but **disabled for latency** (see above) |
 | F8 | Passenger / family | ✅ |
 | F9 | Corrections | ✅ stale invalidation + context retention |
 | F10 | Empty result / provider failure | ✅ honest `error_card` |
