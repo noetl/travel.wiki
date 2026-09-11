@@ -128,6 +128,43 @@ Identity. This playbook never sees or carries them.
 The provider is pinned to the **TEST/SANDBOX** host `api.test.hotelbeds.com`;
 no live booking is reachable from here.
 
+## Dates are relative, never literal
+
+The workload carries **no absolute date**. `check_in` / `check_out` default to
+empty and the `resolve_dates` step derives the stay at execution time:
+
+| knob | default | meaning |
+| :-- | :-- | :-- |
+| `check_in_offset_days` | `7` | default check-in is `today + 7` |
+| `nights` | `4` | default stay length |
+
+A caller-supplied `check_in` / `check_out` (YYYY-MM-DD) **wins and is forwarded
+verbatim.** The step never rewrites a date the caller chose, so a bad explicit
+date fails in the provider with the real reason rather than being silently
+replaced by a plausible one. The step records which branch ran:
+
+```json
+"dates_source": {"check_in": "relative_default", "check_out": "relative_default"}
+```
+
+⚠ **Do not put a literal date back in the workload.** An absolute default is
+correct only until it is not. `check_in: "2026-09-10"` shipped as a default and
+at midnight on 2026-09-11 HotelBeds began refusing every availability call:
+
+```
+HTTP 400  INVALID_DATA: The check-in must be in the future.
+```
+
+Because the provider maps any failed call to an empty card list, the playbook
+returned **zero hotels for every caller while still completing `COMPLETED`**,
+and the user-facing message said "temporarily unavailable — try again in a
+moment", which was never going to come true. See noetl/ai-meta#338.
+
+The provider now rejects a past check-in itself, before the round trip, naming
+the offending value. The bound is strictly **before today**: a same-day
+check-in is accepted by HotelBeds (verified — HTTP 200), so it is not refused
+here.
+
 ## Running it
 
 ```json
@@ -136,15 +173,35 @@ no live booking is reachable from here.
   "payload": {
     "city": "Monterey, California",
     "latitude": 36.6002, "longitude": -121.8947, "radius": 25,
-    "check_in": "2026-09-10", "check_out": "2026-09-14",
     "adults": 2, "rooms": 1, "children": 0, "limit": 5
   }
 }
 ```
 
+Omitting the dates is the normal case — they resolve to `today + 7` for four
+nights. Pass `check_in` / `check_out` only when the caller actually chose them.
+
+⚠ `children >= 1` currently fails: the provider omits the `paxes` element
+HotelBeds requires per child (noetl/ai-meta#341). Leave `children: 0` until
+that lands.
+
 Read the **result**, not the status: check `count`, `provider_error`, and
 `hotelbeds_env` before trusting the cards. A validated prod run returns
 `count: 4`, `hotelbeds_env: "test"`, `provider_error: null`.
+
+## Error taxonomy — which failures claim to be transient
+
+A provider failure no longer always reads as temporary:
+
+| class | statuses | message the caller shows | `code` |
+| :-- | :-- | :-- | :-- |
+| transient | transport/timeout, 5xx, 408, 429 | "Hotels are temporarily unavailable, please try again in a moment." | `availability_failed` |
+| request | other 4xx | HotelBeds' own constraint, verbatim | `availability_rejected` |
+| auth | 401 / 403 | the generic line (operator problem; detail must not reach the UI) | `availability_auth_failed` |
+
+The full diagnostic stays in `_meta.error` for logs in every case. The reason
+for the split: a 4xx is permanent, so retry advice is false **and** it hides
+the constraint — which is how a stale date went a day without being diagnosed.
 
 ## Related
 
