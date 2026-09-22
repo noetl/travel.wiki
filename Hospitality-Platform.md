@@ -24,3 +24,5 @@ Final PostgreSQL 19.x qualification remains pending. The pinned Rust server stil
 ## Next service stages
 
 Verified-identity gateway and front-desk UI; property/timezone configuration; seasonal rates, taxes and fees; reservation audit/outbox; real payments and refunds; housekeeping and maintenance blocks; channel synchronization. Public self-service bookings and multi-room group transactions remain future work. The new dated room model does not claim migration parity for legacy Adiona orders/invoices or specialized tour/car availability.
+
+Linux CI follow-up: [PR #127](https://github.com/noetl/travel/pull/127) fixes subprocess error collection during concurrent validation and CI evidence uploads. Its [PostgreSQL 19 run](https://github.com/noetl/travel/actions/runs/35693411562) passed all 37 catalog and 24 hospitality checks. This follow-up is ready for review; reservation SQL is unchanged from merged PR #126.
