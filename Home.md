@@ -103,3 +103,8 @@ When in doubt, the source is in the repo:
 - [noetl wiki](https://github.com/noetl/noetl/wiki) — NoETL platform API, Rust runtime notes, and DSL history.
 - [ops wiki](https://github.com/noetl/ops/wiki) — Kubernetes manifests, Helm chart, GKE install.
 - [noetl/docs](https://github.com/noetl/docs) — design docs and feature specs.
+
+## Adiona and hospitality foundation
+
+- [Adiona → NoETL migration](Adiona-Migration) — MySQL-to-PostgreSQL catalog/user playbooks, setup and validation.
+- [Hospitality foundation](Hospitality-Platform) — current scope and retirement of the mock starter.

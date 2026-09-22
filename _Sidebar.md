@@ -39,3 +39,8 @@
 - [noetl wiki](https://github.com/noetl/noetl/wiki) (app)
 - [ops wiki](https://github.com/noetl/ops/wiki) (deploy)
 - [Ephemeral Blueprints](https://github.com/noetl/docs/blob/main/docs/architecture/ephemeral_blueprints.md)
+
+**Adiona and hospitality**
+
+- [Adiona → NoETL migration](Adiona-Migration) — MySQL-to-PostgreSQL catalog/user playbooks, setup and validation.
+- [Hospitality foundation](Hospitality-Platform) — current scope and retirement of the mock starter.
