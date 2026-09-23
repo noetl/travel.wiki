@@ -44,3 +44,5 @@
 
 - [Adiona → NoETL migration](Adiona-Migration) — MySQL-to-PostgreSQL catalog/user playbooks, setup and validation.
 - [Hospitality foundation](Hospitality-Platform) — current scope and retirement of the mock starter.
+
+- [Authenticated front desk](Front-Desk)
