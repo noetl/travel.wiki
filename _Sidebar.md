@@ -8,6 +8,7 @@
 - [Anti-fabrication design](anti-fabrication)
 - [Flight use-cases](flight-use-cases)
 - [Validating the travel flows](validating-the-travel-flows)
+- [QA with NoETL playbooks](qa-with-noetl-playbooks)
 
 **Architecture**
 

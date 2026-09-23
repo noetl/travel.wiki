@@ -7,6 +7,11 @@ providers, not against the source. Current live state: `itinerary-planner`
 Companion pages: [Flight use-cases](flight-use-cases),
 [Anti-fabrication design](anti-fabrication), [Deployment](deployment).
 
+> This page is the **manual** check against prod: a person reading events on a
+> real turn. For the **automated** regression suite that runs on every push —
+> playbooks as test cases, `--runtime local`, a pass/fail report — see
+> [QA with NoETL playbooks](qa-with-noetl-playbooks). Neither replaces the other.
+
 ## First: check what is registered, not what is merged
 
 Catalog versions are independent of git. **A merged PR is not a registered
