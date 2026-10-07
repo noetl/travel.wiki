@@ -63,6 +63,7 @@ the widget contract.
 | [Architecture](architecture) | How the four layers fit together. What the SPA owns, what the gateway owns, what the playbooks own. |
 | [Widget contract](widget-contract) | The schema-driven contract between playbook outputs and SPA UI. How to add a widget. |
 | [Business data via playbooks](business-data-via-playbooks) | Pattern view: how every read and write of business data flows through a playbook step, never through the SPA or the gateway. Read + write + live-update paths end-to-end. |
+| [Business catalog (Firestore)](business-catalog) | The **business catalog** — items, categories, attributes, bundles, reservations — in Firestore, read from playbooks via the `automation/agents/mcp/firestore` connector. ⚠ Not the NoETL internal catalog: that one holds NoETL's own objects in EHDB only. The internal catalog holds the playbook that reads the business data, never the business data. |
 | [Playbook: itinerary-planner](playbook-itinerary-planner) | Walkthrough of the orchestrator playbook. What each step does and why. |
 | [Playbook: flight-planner](playbook-flight-planner) | Flight-focused planner restored from catalog `itinerary-planner` v41 and renamed. Why the rename made the restore safe, and the four runtime-contract changes v41 hit. |
 | [Playbook: hotel-cards](playbook-hotel-cards) | HotelBeds search returning the SPA hotel-card shape. Field-by-field mapping, the two product placeholders, and what the provider cannot supply. |

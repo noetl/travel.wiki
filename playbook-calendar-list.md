@@ -33,9 +33,24 @@ thread_path:  required when user_uid is null
 user_uid:     optional  # authenticated user UID; null for anonymous threads
 ```
 
-All other fields (`gcp_auth`, `gcp_project`, `firestore_database`)
-have defaults in the playbook's `workload:` block and do not need to
-be supplied by the caller.
+The remaining fields (`gcp_project`, `firestore_database`) have
+defaults in the playbook's `workload:` block and do not need to be
+supplied by the caller.
+
+⚠ **`gcp_auth` is gone.** It was inert: Firestore access is
+**Workload Identity / ADC** — the MCP child mints the worker's own
+service-account token from the GKE metadata server — so there is no
+credential alias and nothing in the keychain on this path. The field
+named one and nothing read it.
+
+⚠ **`gcp_project` was pinned to the wrong project** until
+[noetl/travel#135](https://github.com/noetl/travel/pull/135). It read
+`noetl-demo-19700101`, whose Firestore has been frozen since
+**2026-08-09**, while live reads and writes go to
+`shastaratech-noetl-prod` (newest document **2026-09-30**). Both
+projects hold a `(default)` database and a `chat_threads` collection,
+so the wrong project returns an **empty collection, not an error** —
+an empty calendar is indistinguishable from a wrong-project read.
 
 ### When each field is used
 
@@ -82,7 +97,7 @@ SPA (calendarSubscription.ts)
        └─ NoETL gateway (GraphQL executePlaybook mutation)
             └─ NoETL worker: step resolve_collection_path (python)
             └─ NoETL worker: step query_calendar_events
-                 └─ agent → automation/agents/mcp/firestore
+                 └─ kind: playbook, path: automation/agents/mcp/firestore
                       └─ firestore_mcp.query_collection
             └─ NoETL worker: step render_calendar_widget (python)
 ```
@@ -91,6 +106,22 @@ The MCP server at `automation/agents/mcp/firestore` is a playbook in
 the `noetl/ops` catalog.  The `query_collection` tool reads the
 derived Firestore collection path and returns documents sorted by
 `start_at` ascending.
+
+⚠⚠ **It is reached with `kind: playbook`, not `kind: agent`.** This
+step declared `kind: agent` until
+[noetl/travel#135](https://github.com/noetl/travel/pull/135), and that
+playbook **could never have run**: the server's `ToolKind` enum has
+**25** variants and `agent` is not one of them — it is in the explicit
+reject list beside `mcp`, `provider` and `result_fetch`
+(`orchestrate-core/src/playbook.rs`). An MCP provider is an ordinary
+child playbook, which is what
+[`itinerary-planner`](playbook-itinerary-planner)'s
+`persist_all_atomically` step already does.
+[noetl/travel#134](https://github.com/noetl/travel/issues/134).
+
+`scripts/business_catalog_items_test.py` now asserts that no playbook
+under `playbooks/catalog/` uses a rejected kind, and the
+`playbook tests` workflow runs it on every PR.
 
 ## Collection-path derivation
 

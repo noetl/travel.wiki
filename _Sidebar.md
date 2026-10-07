@@ -15,6 +15,7 @@
 - [Architecture](architecture)
 - [Widget contract](widget-contract)
 - [Business data via playbooks](business-data-via-playbooks)
+- [Business catalog (Firestore)](business-catalog)
 - [Playbook: itinerary-planner](playbook-itinerary-planner)
 - [Playbook: flight-planner](playbook-flight-planner)
 - [Playbook: hotel-cards](playbook-hotel-cards)
