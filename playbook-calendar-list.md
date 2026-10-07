@@ -156,3 +156,46 @@ always resolve to the same Firestore path.
   playbook's output must conform to.
 - [Gateway integration](gateway-integration) — how `executePlaybook`
   reaches the NoETL worker via the gateway.
+
+## ⚠ Six defects, and the shape that finally worked
+
+This playbook was registered in prod and **could not run**. Fixed over
+noetl/travel#135 → #139, re-registered as **v6**, and verified by execution on
+2026-10-07.
+
+| # | defect | PR |
+| :-- | :-- | :-- |
+| 1 | `kind: agent` — not one of the 25 `ToolKind` variants, it is in the reject list | #135 |
+| 2 | `gcp_project: noetl-demo-19700101` — retired, Firestore frozen since 2026-08-09 | #135 |
+| 3 | no step named `start` — rejected at parse time, which **masked #1** | #136 |
+| 4 | the render step read fields at the top level; they live under `data`, so **0 of 12** documents survived | #137 |
+| 5 | `{{ query_calendar_events.result }}` — resolves to **nothing** | #138 |
+| 6 | no `return_result` — the dispatch was **async**, so the step got `{"status":"started"}` | #139 |
+
+Every one produced a **clean `COMPLETED`, 0 failed steps, and an empty calendar**. That
+is also what a genuinely empty trip looks like, which is why each earlier fix appeared
+to have worked.
+
+### Proof it reads the live project
+
+Same thread, same registered playbook, only `gcp_project` differing:
+
+| run | `gcp_project` | `event_count` | `documents_returned` |
+| :-- | :-- | --: | --: |
+| live | `shastaratech-noetl-prod` | **12** | **12** |
+| control | `noetl-demo-19700101` | **0** | **0** |
+
+Firestore holds exactly **12** documents at
+`chat_threads/chat-mtalhs7m-78hi4c/trip/current/events`, so the live number is
+right and the control shows the discriminator works.
+
+### Guards
+
+- `scripts/calendar_list_render_test.py` — 20 checks, fixtures in the **real** envelope
+  and wrapper shapes, with a RED control feeding the pre-fix assumption.
+- `scripts/business_catalog_items_test.py` — 53 checks, including **structural** checks
+  no fixture could replace: every playbook has a `start` step; no child is read via
+  `.result`; and every child whose output is read declares `return_result`, a
+  `result_step` and an integer `timeout`.
+
+Both run in the `playbook tests` workflow on every PR.

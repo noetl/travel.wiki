@@ -56,6 +56,61 @@ tool:
     arguments: { path: "catalog/items/{{ workload.item_id }}" }
 ```
 
+### ⚠ Calling it correctly — six ways a call reads as empty
+
+Every one of these was a real defect in `playbooks/catalog/calendar/list`, found in one
+session by **running** the playbook rather than reading it. They share a symptom: a
+**clean `COMPLETED`, zero failed steps, and an empty result** — indistinguishable from
+a genuinely empty collection.
+
+| # | mistake | what you see |
+| :-- | :-- | :-- |
+| 1 | `kind: agent` | `agent` is not one of the server's 25 `ToolKind` variants; it is in the reject list. Use `kind: playbook` + `path:`. |
+| 2 | no step named `start` | rejected at parse time: `Workflow must have a step named 'start'` (`src/playbook/parser.rs:184`). ⚠ **This check fires first**, so it masked #1 — the playbook failed for a different reason than the obvious one. |
+| 3 | wrong GCP project | a wrong project returns an **empty collection, not a 404**. `noetl-demo-19700101` is retired and frozen; the live one is `shastaratech-noetl-prod`. |
+| 4 | reading fields at the top level | `query_collection` returns the connector's plain-doc wrapper `{name, path, createTime, updateTime, data:{…fields…}}`. The fields are under **`data`**. Reading `doc["event_id"]` dropped **all 12** documents. |
+| 5 | `{{ step.result }}` | a child playbook's output is read by the **bare step name**, `{{ step }}`. `.result` resolves to **nothing**. |
+| 6 | no `return_result` | ⚠⚠ **the big one.** A `kind: playbook` dispatch is **async by default** — the step completes carrying `{"async": true, "status": "started"}` and the next step runs before the child has produced anything. |
+
+#### The shape that works
+
+```yaml
+- step: query_calendar_events
+  tool:
+    kind: playbook
+    path: automation/agents/mcp/firestore
+    return_result: true              # block for the child's REAL result
+    result_step: firestore_dispatch  # the child step whose result to return
+    timeout: 60                      # bound the wait
+    payload:
+      method: tools/call
+      tool: query_collection
+      gcp_project: "{{ workload.gcp_project }}"
+      arguments: { collection_path: "…" }
+```
+
+and in the consuming step:
+
+```yaml
+    input:
+      query_result: "{{ query_calendar_events | default({}) }}"   # BARE step name
+```
+
+then unwrap the MCP envelope `{isError, data, summary}` — `data` twice, defensively,
+since the child dispatch can wrap it again — and read the fields from each document's
+`data`.
+
+A **large** result is externalised behind a `noetl://execution/{id}/result/` reference
+that must be dereferenced, and that read path can return only a `_truncated` **sample**.
+Returning a sample as the payload is silently wrong, which is worse than empty — refuse
+it and say why. `hotel-cards.yaml`'s `_materialise` is the reference implementation.
+
+#### Report the denominator, not just the count
+
+Because six different causes share one symptom, a catalog read should publish enough to
+tell them apart: `documents_returned` (what the provider said), `provider_error`
+(`isError`), and `deref_error` (a refused sample). `calendar/list` does.
+
 ### What the connector cannot do
 
 Measured against the registered v11 implementation, not its docstrings. The model is
