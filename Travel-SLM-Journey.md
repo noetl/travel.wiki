@@ -27,6 +27,12 @@ and the design-stage [Travel-domain SLM](travel-slm) page.
 Nothing here touched prod. The planner still runs the deterministic
 path; no GKE, IAM, secret, or flag change shipped.
 
+> **Update 2026-11-26:** the loop's three prod prerequisites are live —
+> registry enabled, `improve.yaml` registered, shadow capture on (no SLM
+> endpoint, no model call). The planner still serves the deterministic
+> path, nothing has trained in prod, and the weekly schedule is staged
+> **suspended**. See [Prod prerequisites live](#prod-prerequisites-live-2026-11-26).
+
 ## What prod actually runs (2026-06-28 investigation)
 
 Two earlier sessions disagreed about whether the live planner calls
@@ -486,6 +492,29 @@ gate makes a cadence run cheap when no new traffic arrived: it harvests, sees
 < N new turns, and no-ops before training. Nothing is scheduled on prod by this
 work.
 
+## Prod prerequisites live (2026-11-26)
+
+What the continuous-improvement loop needs on prod, and what it does not
+yet do:
+
+| Prerequisite | State | Change |
+| :-- | :-- | :-- |
+| G3 registry on the prod server (`NOETL_REGISTRY_ENABLED: "true"`) | **On.** Clean rolling restart (~29 s, 0 restarts); startup log reports the registry ready; routes require the internal token | [ops#394](https://github.com/noetl/ops/pull/394) |
+| `automation/mlops/slm/improve` registered in the prod catalog | **Registered (v1).** Validated via noetl.ai first; not run in prod | [ops#393](https://github.com/noetl/ops/pull/393) |
+| Shadow capture in `itinerary-planner` (`slm_shadow.enabled: true`) | **On (planner v120).** The shadow leaf forks alongside the persist step and feeds nothing downstream; with no SLM endpoint set it makes no model call and records `fell_back=true`. Harvest finds the turns, all labeled | [travel#189](https://github.com/noetl/travel/pull/189) |
+| Weekly schedule (`0 3 * * 0`, probe-only) | **Merged, `suspend: true`.** Does not fire until the owner unsuspends it with a reviewed change | [ops#393](https://github.com/noetl/ops/pull/393) |
+
+**Hot-path latency, before vs after shadow on** (median, render finished → response):
+2092 ms (n=12) → 1942 ms (n=9). The shadow step finished before the response
+in 9 of 9 turns, and the run-to-run spread came from LLM extraction, before
+the fork. Shadow capture added no measurable latency.
+
+**Still open:** the v3 champion exists only in the local registry. It has
+to be copied to the prod registry (model + eval records only, never the
+local release record) and the champion lookup verified before anything
+trains or promotes, and that waits on the owner's go.
+Disabling a flag means removing the variable, never setting it to an empty value.
+
 ## Timeline of decisions and PRs
 
 | When | What | Where |
@@ -501,6 +530,9 @@ work.
 | Phase B | v3 targeted data (950 turns) + logit-level constrained decode | [ops#220](https://github.com/noetl/ops/pull/220) (merged) |
 | Phase B | v4 render iteration — payload-complete render constraint + v4/v4b data (negative result; 3 findings) | ops/travel `kadyapam/slm-v4-render-iteration` |
 | Loop | Continuous-improvement loop — harvest → threshold gate → train → eval + promotion gate → report; generic, config-driven; kind-validated (v3 kept as champion) | [ops#223](https://github.com/noetl/ops/pull/223) · [travel#79](https://github.com/noetl/travel/pull/79) · [ai-meta#150](https://github.com/noetl/ai-meta/issues/150) |
+| Prod | Registry enabled on the prod server | [ops#394](https://github.com/noetl/ops/pull/394) |
+| Prod | Shadow capture on in the prod planner (v120), off the response path | [travel#189](https://github.com/noetl/travel/pull/189) |
+| Prod | Weekly improve schedule staged, `suspend: true`; `improve` playbook registered | [ops#393](https://github.com/noetl/ops/pull/393) |
 
 ## Related
 
